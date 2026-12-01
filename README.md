@@ -476,6 +476,84 @@ ist in `bfloat16` entstanden (AUC 0,894161) und ist gleichzeitig die
 Gegenprobe — weicht eine andere Präzision dort deutlich ab oder liefert
 `nan`, ist sie unbrauchbar.
 
+#### Lizenz der Gewichte: nicht kommerziell
+
+Der Quelltext von TabFM steht unter Apache-2.0, die **Gewichte nicht**. Aus dem
+README des Projekts:
+
+> However, the default Quick Start calls `tabfm_v1_0_0.load()`, which
+> automatically downloads pretrained weights from Hugging Face. Those
+> pretrained weights are distributed under the separate
+> `tabfm-non-commercial-v1.0` license and are restricted to **non-commercial,
+> non-production use**. Commercial or production use of the default pretrained
+> weights is not permitted.
+
+Für eine Studienarbeit ist das unproblematisch — sie ist weder kommerziell
+noch Produktion. Es muss aber in der Arbeit stehen, weil es die
+Weiterverwendung der Ergebnisse einschränkt: Wer auf dieser Auswertung
+aufbauend ein Produkt baut, darf diese Gewichte nicht benutzen. Bei TabPFN
+(Apache 2.0 mit Namensnennung) und TabDPT (Apache-2.0) ist das anders, bei
+TabFM ist es die strengste Lizenz im Feld unserer fünf Modelle.
+
+#### Der TabFM-README widerspricht an zwei Stellen dem Quelltext
+
+Das FAQ im README beantwortet die Frage „Is there a maximum table size for
+TabFM inputs?" so:
+
+> The scikit-learn estimators expose the main practical limits through
+> `max_num_features` and `max_num_rows` (defaults are 500 features and 100
+> context rows), plus `n_estimators` for ensembling over multiple sampled
+> contexts and `inference_batch_size` for memory control.
+
+Nachgesehen in `tabfm/src/classifier_and_regressor.py`:
+
+| Angabe im README | im Quelltext |
+|---|---|
+| `max_num_features` = 500 | `max_num_features: Optional[int] = 500` — **stimmt** |
+| `max_num_rows` = 100 Kontextzeilen | `max_num_rows: Optional[int] = None` — **stimmt nicht** |
+| Parameter `inference_batch_size` | heißt `batch_size`, Vorgabe `1` — **stimmt nicht** |
+| `n_estimators` | `n_estimators: int = 32` — stimmt |
+
+Und `None` bedeutet hier wirklich „alle Zeilen":
+
+```python
+n_rows = self.X_.shape[0]
+if self.max_num_rows is not None:
+  n_rows = min(n_rows, self.max_num_rows)
+```
+
+Das ist wichtig für die Nachprüfbarkeit unserer Zahlen. Würde jemand unsere
+TabFM-Ergebnisse gegen dieses FAQ halten, käme er zu dem Schluss, wir hätten
+mit 100 Kontextzeilen gemessen — also etwas ganz anderes als wir angeben.
+Gemessen haben wir mit der Vorgabe `None`, und die Messungen bestätigen das:
+Mit 100 Kontextzeilen könnte TabFM nicht 23,84 GiB fordern und nicht 8 Minuten
+je Datensatz brauchen.
+
+#### Warum TabFM auch mit `max_num_rows` nicht auf alle Zeilen kommt
+
+`max_num_rows` ist die von den Autoren vorgesehene Stellschraube für große
+Tabellen: „Maximum number of rows to subsample per ensemble member." Bei 32
+Mitgliedern sähe das Ensemble damit bis zu 32 verschiedene Stichproben, auch
+aus einem Datensatz mit 594.000 Zeilen — der **Kontext** ist also lösbar.
+
+Was bleibt, ist die Vorhersageseite. Die Testzeilen werden **nicht** gestückelt;
+sie stehen in derselben Folge wie der Kontext:
+
+```
+Xs has shape (n_configs, n_train + n_test, n_features)
+```
+
+`batch_size` teilt nur die Ensemble-Mitglieder, nicht die Folge. Bei
+fünffacher Kreuzvalidierung auf 594.000 Zeilen wären je Fold rund 118.800
+Testzeilen vorherzusagen, die Folge also etwa 128.800 Positionen lang statt
+10.000 — 13-mal länger, und die Aufmerksamkeit kostet quadratisch. Aus 8
+Minuten je Datensatz werden so gut 20 Stunden.
+
+Die Grenze liegt also nicht dort, wo man sie vermutet: nicht im Kontext,
+sondern darin, dass TabFM Kontext und Testzeilen in einer Folge verarbeitet.
+Für die Variante `voll` ändert das nichts am Ergebnis — TabFM kann nicht mit —
+aber der Grund ist ein anderer und gehoert richtig benannt.
+
 ### TabDPT, das dritte Fundamentmodell
 
 TabPFN und TabFM sind beide auf **synthetischen** Daten vortrainiert: Sie haben
