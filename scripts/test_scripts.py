@@ -34,6 +34,21 @@ def check(label, ok, detail=""):
         failures.append(label)
 
 
+def _wirft(aufruf, fehlerart):
+    """True, wenn der Aufruf genau diese Fehlerart wirft.
+
+    Eine andere Fehlerart gilt als nicht erfuellt - sonst wuerde ein Tippfehler
+    im Test als bestandene Pruefung durchgehen.
+    """
+    try:
+        aufruf()
+    except fehlerart:
+        return True
+    except Exception:
+        return False
+    return False
+
+
 def make_zip(entries):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
@@ -265,6 +280,31 @@ check("genau SUBSAMPLE Zeilen", len(k1[0]) == 20, str(len(k1[0])))
 check("zweimal dieselben Zeilen", list(k1[0].index) == list(k2[0].index))
 check("Schichtung erhaelt das Verhaeltnis", k1[1].sum() == 2, str(k1[1].sum()))
 check("kleiner Datensatz bleibt ganz", len(rm.verkleinern(X_test.head(5), y_test.head(5), "binaer")[0]) == 5)
+check("Deckel schlaegt SUBSAMPLE", len(rm.verkleinern(X_test, y_test, "binaer", 40)[0]) == 40,
+      str(len(rm.verkleinern(X_test, y_test, "binaer", 40)[0])))
+
+print("\n=== Durchlauf: Deckel und Variantenname ===")
+# Die Deckelung steht nur im Variantennamen. Geht die Umrechnung schief,
+# landen zwei verschiedene Zeilenzahlen unter demselben Namen - und die
+# Auswertung, die nach Variante filtert, mischt sie, ohne zu murren.
+check("Vorgabe heisst n10000", rm.variante_name(10000) == "n10000", rm.variante_name(10000))
+check("0 heisst voll", rm.variante_name(0) == "voll", rm.variante_name(0))
+check("20000 heisst n20000", rm.variante_name(20000) == "n20000", rm.variante_name(20000))
+check("negativ wird abgelehnt",
+      _wirft(lambda: rm.variante_name(-1), ValueError))
+check("Deckel aus n10000", rm.deckel_fuer("n10000") == 10000, str(rm.deckel_fuer("n10000")))
+check("Deckel aus voll ist 0", rm.deckel_fuer("voll") == 0, str(rm.deckel_fuer("voll")))
+check("Deckel aus n20000", rm.deckel_fuer("n20000") == 20000, str(rm.deckel_fuer("n20000")))
+check("unbekannte Variante wird abgelehnt",
+      _wirft(lambda: rm.deckel_fuer("gross"), ValueError))
+check("leere Variante wird abgelehnt",
+      _wirft(lambda: rm.deckel_fuer(""), ValueError))
+check("Hin und zurueck trifft sich",
+      all(rm.deckel_fuer(rm.variante_name(d)) == d
+          for d in (0, 1, 2190, 10000, 20000, 50000)))
+# Zwei verschiedene Deckel duerfen nie denselben Namen bekommen.
+check("verschiedene Deckel, verschiedene Namen",
+      len({rm.variante_name(d) for d in (0, 10000, 20000, 50000)}) == 4)
 
 print("\n=== Durchlauf: ganze Kette auf Minidaten ===")
 mini = WORK / "mdata" / "mini"
@@ -292,6 +332,16 @@ check("Richtung mitgeschrieben", ergebnis["richtung"] == 1)
 
 ergebnis_xgb = rm.rechne("mini", "xgb", "n10000", zeile_mini, "AUC")
 check("XGBoost laeuft auch", ergebnis_xgb["status"] == "ok", str(ergebnis_xgb.get("hinweis")))
+
+# Ein anderer Deckel muss wirklich greifen, nicht nur anders heissen.
+ergebnis_n20 = rm.rechne("mini", "rf", "n20", zeile_mini, "AUC")
+check("fremder Deckel greift", ergebnis_n20["n_zeilen_genutzt"] == 20,
+      str(ergebnis_n20["n_zeilen_genutzt"]))
+check("Variante steht in der Zeile", ergebnis_n20["variante"] == "n20",
+      ergebnis_n20["variante"])
+ergebnis_voll = rm.rechne("mini", "rf", "voll", zeile_mini, "AUC")
+check("voll nimmt alle Zeilen", ergebnis_voll["n_zeilen_genutzt"] == 60,
+      str(ergebnis_voll["n_zeilen_genutzt"]))
 
 print("\n=== Durchlauf: Wiederaufnahme ===")
 check("vorher nichts fertig", rm.read_done() == set(), str(rm.read_done()))

@@ -171,8 +171,19 @@ python scripts/run_models.py
 python scripts/run_models.py --only s5e3
 
 # zweite Variante: volle Datenmenge, nur Wald und Boosting
-python scripts/run_models.py --variante voll
+python scripts/run_models.py --deckel 0
+
+# andere Deckelung, z. B. um das Skalierungsverhalten zu messen
+python scripts/run_models.py --deckel 20000 --modelle tabfm --only s5e1
 ```
+
+`--deckel` sagt, wie viele Zeilen je Datensatz benutzt werden; `0` heißt alle.
+Der **Name der Variante folgt aus der Zahl** und wird nicht getrennt
+angegeben: `10000` → `n10000`, `20000` → `n20000`, `0` → `voll`. Damit kann in
+der Ergebnisdatei keine Zeile stehen, deren `variante` etwas anderes
+behauptet als die Zeilenzahl, mit der sie gerechnet wurde — und
+`aggregate_ranks.py`, das nach Variante filtert, kann zwei Deckelungen nicht
+versehentlich in dieselbe Rangtabelle mischen.
 
 Bewertet wird per 5-facher Kreuzvalidierung auf `train.csv`. Die Testlabels
 sind bei Kaggle nicht öffentlich, eine Auswertung gegen `test.csv` ist also

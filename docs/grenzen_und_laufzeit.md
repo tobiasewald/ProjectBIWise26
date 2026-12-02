@@ -29,7 +29,7 @@ Zeilen scheitert nicht an einer Grenze, sondern an zwei anderen Dingen:
    einmal in eine Sitzung.
 
 Wald und Boosting haben beide Probleme nicht. Für sie ist der Lauf auf allen
-Zeilen vorgesehen und heißt im Projekt `--variante voll`.
+Zeilen vorgesehen und heißt im Projekt `--deckel 0`.
 
 ---
 
@@ -253,12 +253,30 @@ Das ist die Unterscheidung, auf die es in der Arbeit ankommt:
 - dass TabDPT auf allen Zeilen in einen Speicherfehler läuft. Das steht so in
   der Doku der Autoren, ist von uns aber nicht ausprobiert.
 
-**Falls das genauer belegt werden soll:** Ein einziger TabFM-Lauf auf 20.000
-statt 10.000 Zeilen würde die Frage entscheiden. Quadratisch wären das
-4 × 486 s ≈ 32 Minuten für einen Datensatz, linear etwa 16. Das Projekt müsste
-dafür ein Argument `--deckel` bekommen, das die feste Zahl 10.000 ersetzt.
-Kosten: etwa eine halbe Stunde Rechenzeit und eine kleine Änderung an
-`run_models.py`.
+**Das ist nachmessbar, und das Nötige ist eingebaut.** `--deckel` ersetzt die
+feste Zahl 10.000; der Name der Variante folgt aus ihr, sodass ein Lauf mit
+20.000 Zeilen unter `n20000` landet und die Hauptauswertung nicht berühren
+kann. Abschnitt 11 des Colab-Notebooks rechnet S5E1 und S5E5 mit 20.000
+Zeilen und stellt die Zeiten daneben:
+
+| | erwartet |
+|---|---|
+| linear | doppelte Zeit, je Datensatz etwa 14 Minuten |
+| quadratisch | **vierfache** Zeit, je Datensatz etwa 28 Minuten |
+
+Der Unterschied ist groß genug, um ihn nicht zu verwechseln. Zwei
+Voraussetzungen, damit der Vergleich gilt:
+
+- **Dieselbe Laufzeit wie der 10.000er-Lauf.** Über zwei Colab-Sitzungen
+  hinweg könnte eine andere Karte rechnen — genau das ist bei S5E3 passiert.
+- **Dieselbe `modell_version`.** Häppchen- und Bündelgröße müssen
+  übereinstimmen; wird bei 20.000 Zeilen der Speicher knapp, halbiert die
+  Hauptschleife von selbst und die Zeiten sind nicht mehr vergleichbar. Die
+  Häppchengröße ist in der Zelle deshalb auf `2048` festgenagelt, und die
+  Auswertungszelle warnt, wenn die Versionen auseinandergehen.
+
+Solange diese Messung nicht vorliegt, bleiben die 22,4 h eine Hochrechnung
+und müssen in der Arbeit als solche stehen.
 
 ---
 

@@ -7,11 +7,18 @@ bewertet, die Kaggle fuer diesen Wettbewerb vorgibt (Spalte 'Metrik' der
 Uebersichtstabelle). Bewertet wird per Kreuzvalidierung auf train.csv, weil
 die Testlabels bei Kaggle nicht oeffentlich sind.
 
-Zwei Varianten:
+Wie viele Zeilen benutzt werden, sagt --deckel. Der Name der Variante folgt
+daraus und steht in jeder Ergebniszeile:
 
-    n10000   Datensatz auf 10.000 Zeilen verkleinert. Hauptauswertung.
-    voll     alle Zeilen. Nur fuer Wald und Boosting sinnvoll und zeigt,
-             was die Deckelung auf 10.000 Zeilen kostet.
+    --deckel 10000   Variante n10000. Voreinstellung, Hauptauswertung.
+    --deckel 20000   Variante n20000. Fuer Messungen am Skalierungsverhalten.
+    --deckel 0       Variante voll, alle Zeilen. Nur fuer Wald und Boosting
+                     sinnvoll und zeigt, was die Deckelung kostet.
+
+Der Name wird aus der Zahl gebildet, nicht getrennt angegeben. Damit kann in
+der Ergebnisdatei keine Zeile stehen, deren Variante etwas anderes behauptet
+als die Zeilenzahl, mit der sie gerechnet wurde - und die Auswertung, die
+nach Variante filtert, kann zwei Deckelungen nicht versehentlich mischen.
 
 Die Deckelung ist keine technische Grenze, sondern eine methodische
 Entscheidung: Alle Modelle sollen dieselbe Datenmenge sehen. Die
@@ -30,7 +37,8 @@ laufenden Datensatz.
     python scripts/run_models.py --only s5e3
     python scripts/run_models.py
     python scripts/run_models.py --modelle tabpfn --laden
-    python scripts/run_models.py --variante voll --modelle rf
+    python scripts/run_models.py --deckel 0 --modelle rf
+    python scripts/run_models.py --deckel 20000 --modelle tabfm --only s5e1
 """
 
 import argparse
@@ -589,16 +597,43 @@ def lade(slug, zielspalten):
     return X, y
 
 
-def verkleinern(X, y, aufgabe):
-    """Auf SUBSAMPLE Zeilen ziehen, bei Klassifikation schichtweise.
+def variante_name(deckel):
+    """Name der Variante zu einer Deckelung. 0 heisst 'alle Zeilen'.
 
-    Fester Startwert, damit alle Modelle genau dieselben Zeilen sehen.
+    Der Name ist die einzige Stelle, an der die Deckelung in der
+    Ergebnisdatei steht - deshalb muss die Zahl darin vorkommen. Sonst
+    koennte die Auswertung, die nach Variante filtert, einen Lauf mit 20.000
+    Zeilen unter die Hauptauswertung mischen, ohne dass es auffaellt.
     """
-    if len(X) <= SUBSAMPLE:
+    deckel = int(deckel)
+    if deckel < 0:
+        raise ValueError("Deckel darf nicht negativ sein: " + str(deckel))
+    return "voll" if deckel == 0 else "n{}".format(deckel)
+
+
+def deckel_fuer(variante):
+    """Umkehrung von variante_name(). 'voll' -> 0, 'n20000' -> 20000."""
+    if variante == "voll":
+        return 0
+    treffer = re.fullmatch(r"n(\d+)", variante or "")
+    if not treffer:
+        raise ValueError("Unbekannte Variante: " + repr(variante))
+    return int(treffer.group(1))
+
+
+def verkleinern(X, y, aufgabe, deckel=None):
+    """Auf 'deckel' Zeilen ziehen, bei Klassifikation schichtweise.
+
+    Ohne Angabe gilt SUBSAMPLE, die Deckelung der Hauptauswertung. Fester
+    Startwert, damit alle Modelle genau dieselben Zeilen sehen.
+    """
+    if deckel is None:
+        deckel = SUBSAMPLE
+    if len(X) <= deckel:
         return X, y
     schichten = y if aufgabe in KLASSIFIKATION else None
     X_klein, _, y_klein, _ = train_test_split(
-        X, y, train_size=SUBSAMPLE, random_state=SEED, stratify=schichten
+        X, y, train_size=deckel, random_state=SEED, stratify=schichten
     )
     return X_klein, y_klein
 
@@ -680,8 +715,9 @@ def rechne(slug, name, variante, zeile, metrik_text):
 
     gesamt_start = time.perf_counter()
     X, y = lade(slug, zielspalten)
-    if variante == "n10000":
-        X, y = verkleinern(X, y, aufgabe)
+    deckel = deckel_fuer(variante)
+    if deckel:
+        X, y = verkleinern(X, y, aufgabe, deckel)
 
     basis["n_zeilen_genutzt"] = len(X)
     basis["n_features"] = X.shape[1]
@@ -925,7 +961,8 @@ def main():
     )
     parser.add_argument("--only", nargs="+", help="nur Slugs mit diesem Teilstring")
     parser.add_argument("--modelle", nargs="+", default=["rf", "xgb"], choices=MODELLE)
-    parser.add_argument("--variante", default="n10000", choices=["n10000", "voll"])
+    parser.add_argument("--deckel", type=int, default=SUBSAMPLE,
+                        help="Zeilen je Datensatz, 0 = alle; bestimmt den Namen der Variante")
     parser.add_argument("--neu", action="store_true", help="fertige Kombinationen neu rechnen")
     parser.add_argument("--ausgabe", help="Pfad der Ergebnis-CSV (z. B. ein Ordner auf Drive)")
     parser.add_argument("--daten", help="Ordner mit den Datensaetzen")
@@ -951,6 +988,9 @@ def main():
     parser.add_argument("--tabdpt-ohne-compile", action="store_true",
                         help="torch.compile bei TabDPT abschalten, falls es mit InductorError abbricht")
     args = parser.parse_args()
+
+    # Faellt hier aus, bevor irgendetwas gerechnet wird.
+    variante = variante_name(args.deckel)
 
     TABPFN_VERSION = args.tabpfn_version
     TABFM_BATCH = args.tabfm_batch
@@ -987,8 +1027,8 @@ def main():
 
     aufgaben = [(s, m) for s in slugs for m in args.modelle]
     for i, (slug, name) in enumerate(aufgaben, 1):
-        kopf = "[{}/{}] {} {} {}".format(i, len(aufgaben), slug, name, args.variante)
-        if (slug, name, args.variante) in fertig:
+        kopf = "[{}/{}] {} {} {}".format(i, len(aufgaben), slug, name, variante)
+        if (slug, name, variante) in fertig:
             print(kopf + " ... fertig, uebersprungen")
             continue
         if not (DATA_DIR / slug / "train.csv").is_file():
@@ -1004,7 +1044,7 @@ def main():
         else:
             print(kopf + " ... ", end="", flush=True)
         row = rechne_mit_rueckfall(
-            slug, name, args.variante, features[slug], overview[slug]
+            slug, name, variante, features[slug], overview[slug]
         )
         append_row(row)
 
