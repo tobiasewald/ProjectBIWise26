@@ -383,6 +383,72 @@ rm.TABDPT_FLASH = True
 check("flashja steht in der Version",
       "flashja" in rm.modell_version("tabdpt"), rm.modell_version("tabdpt"))
 
+print("\n=== Durchlauf: TabICL ===")
+# TabICL ist der Ausweg, wenn keine Karte mit Rechenfaehigkeit 8.0 zu haben
+# ist: Es erzwingt keinen Attention-Kern. Darum darf karte_pruefen() hier
+# gerade NICHT abbrechen - sonst waere der Ausweg zugemauert.
+check("TabICL steht in MODELLE", "tabicl" in rm.MODELLE, str(rm.MODELLE))
+check("TabICL auf T4 wird nicht abgelehnt",
+      _mit_karte((7, 5), ["tabicl"]) is None)
+check("TabICL und TabDPT zusammen brechen ab",
+      _wirft(lambda: _mit_karte((7, 5), ["tabicl", "tabdpt"]), SystemExit))
+check("Paketpruefung kennt tabicl",
+      rm.PAKET_FUER.get("tabicl") == "tabicl", str(rm.PAKET_FUER.get("tabicl")))
+
+rm.TABICL_ENSEMBLE = 8
+rm._TABICL_BATCH_JETZT = 8
+rm._TABICL_CKPT_JETZT = "tabicl-classifier-v2-20260212.ckpt"
+check("Version nennt Ensemble, Buendel und Gewichtsdatei",
+      rm.modell_version("tabicl").endswith(
+          "ens8 batch8 tabicl-classifier-v2-20260212.ckpt"),
+      rm.modell_version("tabicl"))
+
+
+class _TabICLNachbildung:
+    """Nimmt die Schalter an und merkt sie, laedt aber nichts."""
+
+    def __init__(self, **schalter):
+        self.schalter = schalter
+        self.checkpoint_version = ("tabicl-regressor-v2-20260212.ckpt"
+                                   if self.ist_regressor
+                                   else "tabicl-classifier-v2-20260212.ckpt")
+
+    ist_regressor = False
+
+
+class _TabICLRegNachbildung(_TabICLNachbildung):
+    ist_regressor = True
+
+
+_tabicl_stub = _types.ModuleType("tabicl")
+_tabicl_stub.TabICLClassifier = _TabICLNachbildung
+_tabicl_stub.TabICLRegressor = _TabICLRegNachbildung
+_sys.modules["tabicl"] = _tabicl_stub
+try:
+    rm.TABICL_ENSEMBLE = 8
+    rm._TABICL_BATCH_JETZT = 4
+    k = rm.modell("tabicl", "binaer")
+    check("Klassifikator fuer Klassifikation", not k.ist_regressor)
+    check("Ensemble wird uebergeben", k.schalter["n_estimators"] == 8,
+          str(k.schalter))
+    check("Buendelgroesse wird uebergeben", k.schalter["batch_size"] == 4,
+          str(k.schalter))
+    check("Startwert wird gesetzt", k.schalter["random_state"] == rm.SEED,
+          str(k.schalter.get("random_state")))
+    check("verbose aus", k.schalter["verbose"] is False)
+    check("device bleibt offen", "device" not in k.schalter, str(k.schalter))
+    check("Gewichtsdatei gemerkt",
+          rm._TABICL_CKPT_JETZT == "tabicl-classifier-v2-20260212.ckpt",
+          rm._TABICL_CKPT_JETZT)
+    r = rm.modell("tabicl", "regression")
+    check("Regressor fuer Regression", r.ist_regressor)
+    check("Gewichtsdatei des Regressors in der Version",
+          "regressor-v2" in rm.modell_version("tabicl"),
+          rm.modell_version("tabicl"))
+finally:
+    _sys.modules.pop("tabicl", None)
+
+
 print("\n=== Durchlauf: ganze Kette auf Minidaten ===")
 mini = WORK / "mdata" / "mini"
 mini.mkdir(parents=True, exist_ok=True)
@@ -815,6 +881,29 @@ check("tabdpt steht in der Modellliste", "tabdpt" in rm.MODELLE)
 check("GPU-Bericht gilt auch fuer tabdpt",
       rm.gpu_bericht(["rf", "xgb"]) is None)
 
+
+print("\n=== Durchlauf: TabICL, Rueckfall bei Speichermangel ===")
+# Rueckfall bei Speichermangel: halbieren bis 1, dann aufgeben.
+rm.TABICL_BATCH = 8
+versuche_icl = []
+
+
+def _rechne_icl_knapp(slug, name, variante, zeile, metrik_text):
+    versuche_icl.append(rm._TABICL_BATCH_JETZT)
+    raise _Knapp("CUDA out of memory. Tried to allocate 4.00 GiB")
+
+
+echt_rechne_icl = rm.rechne
+rm.rechne = _rechne_icl_knapp
+try:
+    zeile_icl = rm.rechne_mit_rueckfall("mini", "tabicl", "n10000", {}, "AUC")
+finally:
+    rm.rechne = echt_rechne_icl
+check("halbiert bis 1", versuche_icl == [8, 4, 2, 1], str(versuche_icl))
+check("danach wird aufgegeben", zeile_icl["status"] == "fehler", str(zeile_icl))
+check("die letzte Buendelgroesse steht in der Zeile",
+      "batch1" in zeile_icl["modell_version"], zeile_icl["modell_version"])
+rm._TABICL_BATCH_JETZT = rm.TABICL_BATCH
 
 print("\n=== Durchlauf: Ausgabepfad ===")
 argv_vorher = sys.argv

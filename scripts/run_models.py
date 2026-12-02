@@ -2,7 +2,7 @@
 """Laesst die Modelle ungetunt ueber die Datensaetze laufen.
 
 Random Forest und XGBoost (--modelle rf xgb) sowie die Fundamentmodelle
-TabPFN und TabFM (--modelle tabpfn tabfm). Pro Datensatz wird mit der Metrik
+TabPFN, TabFM, TabDPT und TabICL (--modelle tabpfn tabfm tabdpt tabicl). Pro Datensatz wird mit der Metrik
 bewertet, die Kaggle fuer diesen Wettbewerb vorgibt (Spalte 'Metrik' der
 Uebersichtstabelle). Bewertet wird per Kreuzvalidierung auf train.csv, weil
 die Testlabels bei Kaggle nicht oeffentlich sind.
@@ -87,7 +87,7 @@ COLUMNS = [
 ]
 
 KLASSIFIKATION = {"binaer", "multiklasse"}
-MODELLE = ["rf", "xgb", "tabpfn", "tabfm", "tabdpt"]
+MODELLE = ["rf", "xgb", "tabpfn", "tabfm", "tabdpt", "tabicl"]
 
 # TabPFN-Gewichtsstand. Gerechnet wird in jedem Fall lokal; der Unterschied
 # liegt nur darin, ob die Gewichte frei heruntergeladen werden duerfen.
@@ -240,6 +240,41 @@ TABDPT_COMPILE = True
 # Die Praezision haengt damit an der Karte, weshalb karte_pruefen() einen
 # Lauf unter 8.0 abbricht, statt still etwas anderes zu messen.
 TABDPT_FLASH = True
+
+# ---------------------------------------------------------------- TabICL ----
+# TabICL braucht keine Huelle: TabICLClassifier und TabICLRegressor sind
+# richtige sklearn-Schaetzer (ClassifierMixin, validate_data, LabelEncoder,
+# classes_, predict_proba) und passen unmittelbar in eine Pipeline. Auch
+# random_state ist mit 42 schon voreingestellt - wir setzen SEED trotzdem
+# ausdruecklich, damit der Wert nicht von einer Paketversion abhaengt.
+#
+# Anders als TabDPT erzwingt TabICL keinen Attention-Kern. In
+# tabicl/_model/attention.py:
+#
+#     if HAS_FLASH_ATTN3 and _use_flash_attn3 and q.is_cuda and ...:
+#         ...
+#     else:
+#         out = F.scaled_dot_product_attention(q, k, v, attn_mask, dropout_p)
+#
+# Kein sdpa_kernel(...), PyTorch waehlt also selbst. Deshalb laeuft TabICL
+# auch auf einer T4, wo TabDPT mit "No available kernel" abbricht.
+
+# Mitglieder des Ensembles, Voreinstellung der Bibliothek. Aendert das
+# Ergebnis, steht in modell_version.
+TABICL_ENSEMBLE = 8
+
+# Mitglieder je Durchgang. Voreinstellung der Bibliothek ist 8. Wie bei TabFM
+# eine reine Buendelung: dieselbe Rechnung, nur in mehr Durchgaengen, also
+# ergebnisneutral - und damit das, was bei Speichermangel verkleinert wird.
+TABICL_BATCH = 8
+_TABICL_BATCH_JETZT = TABICL_BATCH
+
+# Die Gewichtsdatei, die TabICL benutzt. 0/"" heisst: Voreinstellung der
+# Bibliothek, das ist "tabicl-classifier-v2-20260212.ckpt" bzw.
+# "tabicl-regressor-v2-20260212.ckpt" - also TabICLv2, der Stand aus deren
+# Paper. Der Name traegt ein Datum und ist damit zitierbar; modell() merkt
+# ihn, damit er in modell_version landet.
+_TABICL_CKPT_JETZT = "?"
 
 
 def tabfm_chunk_waehlen(gib):
@@ -410,6 +445,14 @@ def modell_version(name):
             _paketversion("tabdpt"), TABDPT_ENSEMBLE,
             TABDPT_KONTEXT or "alle", _TABDPT_HAEPPCHEN_JETZT or "auto",
             "ja" if TABDPT_FLASH else "nein")
+
+    if name == "tabicl":
+        # Die Gewichtsdatei steht mit drin, weil sie das Modell ausmacht -
+        # dieselbe Paketversion kann verschiedene Checkpoints laden. ens
+        # aendert das Ergebnis, batch nicht.
+        return "tabicl {} ens{} batch{} {}".format(
+            _paketversion("tabicl"), TABICL_ENSEMBLE,
+            _TABICL_BATCH_JETZT, _TABICL_CKPT_JETZT)
     return ""
 
 
@@ -532,6 +575,25 @@ def modell(name, aufgabe):
             batch_size=_TABDPT_HAEPPCHEN_JETZT or None,
             seed=SEED,
         )
+
+    if name == "tabicl":
+        from tabicl import TabICLClassifier, TabICLRegressor
+
+        global _TABICL_CKPT_JETZT
+        bauart = TabICLRegressor if aufgabe == "regression" else TabICLClassifier
+        # Kein Zwischenspeicher wie bei TabDPT: Der Konstruktor von TabICL
+        # legt nur Felder ab, die Gewichte liest erst fit(). Ein neuer
+        # Schaetzer je Fold kostet also nichts.
+        schaetzer = bauart(
+            n_estimators=TABICL_ENSEMBLE,
+            batch_size=_TABICL_BATCH_JETZT,
+            random_state=SEED,
+            verbose=False,
+        )
+        # device bleibt offen: resolve_torch_device(None) nimmt von sich aus
+        # eine vorhandene CUDA-Karte, wie bei TabDPT.
+        _TABICL_CKPT_JETZT = getattr(schaetzer, "checkpoint_version", "?")
+        return schaetzer
 
     raise ValueError("Unbekanntes Modell " + repr(name))
 
@@ -810,7 +872,7 @@ def _version_ruhig(name):
 
 PAKET_FUER = {
     "rf": "sklearn", "xgb": "xgboost", "tabpfn": "tabpfn",
-    "tabfm": "tabfm", "tabdpt": "tabdpt",
+    "tabfm": "tabfm", "tabdpt": "tabdpt", "tabicl": "tabicl",
 }
 
 
@@ -889,7 +951,7 @@ def gpu_bericht(modelle):
     ihr rechnet PyTorch bfloat16, aber ohne diese Kerne. Es laeuft also, nur
     sehr viel langsamer, und keine Warnung sagt das.
     """
-    if not any(m in modelle for m in ("tabpfn", "tabfm", "tabdpt")):
+    if not any(m in modelle for m in ("tabpfn", "tabfm", "tabdpt", "tabicl")):
         return
     try:
         import torch
@@ -1006,10 +1068,11 @@ def rechne_mit_rueckfall(slug, name, variante, zeile, metrik_text):
     aendert - nur an der Zeit. Womit es am Ende geklappt hat, steht in
     modell_version in der Ergebniszeile.
     """
-    global _TABFM_BATCH_JETZT, _TABDPT_HAEPPCHEN_JETZT
+    global _TABFM_BATCH_JETZT, _TABDPT_HAEPPCHEN_JETZT, _TABICL_BATCH_JETZT
 
     _TABFM_BATCH_JETZT = TABFM_BATCH
     _TABDPT_HAEPPCHEN_JETZT = TABDPT_HAEPPCHEN
+    _TABICL_BATCH_JETZT = TABICL_BATCH
     while True:
         try:
             return rechne(slug, name, variante, zeile, metrik_text)
@@ -1035,6 +1098,13 @@ def rechne_mit_rueckfall(slug, name, variante, zeile, metrik_text):
                 print("Speicher knapp, nochmal mit haeppchen{} ... ".format(
                     _TABDPT_HAEPPCHEN_JETZT), end="", flush=True)
                 continue
+            # Bei TabICL dasselbe wie bei TabFM: batch_size buendelt die
+            # Ensemble-Mitglieder je Durchgang, aendert also nur die Zeit.
+            if knapp and name == "tabicl" and _TABICL_BATCH_JETZT > 1:
+                _TABICL_BATCH_JETZT = max(1, _TABICL_BATCH_JETZT // 2)
+                print("Speicher knapp, nochmal mit batch{} ... ".format(
+                    _TABICL_BATCH_JETZT), end="", flush=True)
+                continue
             return {
                 "slug": slug, "modell": name, "variante": variante,
                 "status": "fehler",
@@ -1049,6 +1119,7 @@ def main():
     global TABFM_CHUNK, TABFM_DTYPE
     global TABDPT_ENSEMBLE, TABDPT_KONTEXT, TABDPT_HAEPPCHEN
     global _TABDPT_HAEPPCHEN_JETZT, TABDPT_COMPILE, TABDPT_FLASH
+    global TABICL_ENSEMBLE, TABICL_BATCH, _TABICL_BATCH_JETZT
 
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -1084,6 +1155,10 @@ def main():
     parser.add_argument("--tabdpt-ohne-flash", action="store_true",
                         help="FlashAttention bei TabDPT abschalten, noetig unter Rechenfaehigkeit 8.0;"
                              " aendert die Praezision auf float32 und steht in modell_version")
+    parser.add_argument("--tabicl-ensemble", type=int, default=TABICL_ENSEMBLE,
+                        help="Mitglieder des TabICL-Ensembles; aendert das Ergebnis, steht in modell_version")
+    parser.add_argument("--tabicl-batch", type=int, default=TABICL_BATCH,
+                        help="Mitglieder je Durchgang bei TabICL; kleiner bei zu wenig Grafikspeicher, aendert das Ergebnis nicht")
     args = parser.parse_args()
 
     # Faellt hier aus, bevor irgendetwas gerechnet wird.
@@ -1100,6 +1175,9 @@ def main():
     _TABDPT_HAEPPCHEN_JETZT = TABDPT_HAEPPCHEN
     TABDPT_COMPILE = not args.tabdpt_ohne_compile
     TABDPT_FLASH = not args.tabdpt_ohne_flash
+    TABICL_ENSEMBLE = args.tabicl_ensemble
+    TABICL_BATCH = args.tabicl_batch
+    _TABICL_BATCH_JETZT = TABICL_BATCH
     if args.daten:
         DATA_DIR = Path(args.daten)
     if args.ausgabe:

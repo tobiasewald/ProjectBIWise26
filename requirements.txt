@@ -36,7 +36,8 @@ matplotlib>=3.8
 # Die Fundamentmodelle stehen bewusst NICHT hier. TabPFN laedt PyTorch und
 # Modellgewichte nach, TabFM wird aus dem Git-Repository installiert und
 # bringt eigene Festlegungen fuer scikit-learn und torch mit, TabDPT kommt von
-# PyPI und zieht torch, faiss und huggingface_hub mit. Alle drei werden im
+# PyPI und zieht torch, faiss und huggingface_hub mit, TabICL ebenfalls von
+# PyPI mit torch, einops, numba und huggingface_hub. Alle werden im
 # Colab-Notebook in eigenen Laufzeiten installiert, siehe
 # notebooks/colab_run_models.ipynb.
 #
@@ -62,3 +63,11 @@ matplotlib>=3.8
 # number when a new model version is released, while the patch version number
 # is used for library changes that don't involve changes to the underlying
 # model."
+#
+# TabICL (Abschnitt 12) verlangt laut PyPI "scikit-learn>=1.3.0", also ohne
+# obere Grenze - 1.6.1 erfuellt das und pip hat keinen Grund, daran zu
+# ruehren. Das ist der guenstigste Fall der vier, geprueft wird es im
+# Notebook trotzdem. Die Modellversion steckt bei TabICL nicht in der
+# Paketversion, sondern im Namen der Gewichtsdatei
+# ("tabicl-classifier-v2-20260212.ckpt"); der steht deshalb in
+# modell_version.

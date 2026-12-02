@@ -284,6 +284,7 @@ danach, was gemessen und was abgeleitet ist.
 | `tabpfn` | [TabPFN](https://github.com/PriorLabs/TabPFN) | TabPFN-3.5 | GPU nötig (auf CPU Grenze bei 5.000 Zeilen) |
 | `tabfm` | [TabFM](https://github.com/google-research/tabfm) (Google Research) | v1.0.0 | 500 Merkmale; GPU nötig, und das Gerät muss gesetzt werden |
 | `tabdpt` | [TabDPT](https://github.com/layer6ai-labs/TabDPT) (Layer 6 AI) | v1.3 | GPU mit **Rechenfähigkeit ≥ 8.0** nötig (L4, A100); auf **echten** Tabellen vortrainiert; Schalter sitzen auf `predict()` |
+| `tabicl` | [TabICL](https://github.com/soda-inria/tabicl) (Soda, Inria) | v2, `tabicl-classifier-v2-20260212.ckpt` | läuft auch auf einer T4; braucht keine Hülle |
 
 Alle drei Fundamentmodelle werden erst beim Aufruf importiert — ein Lauf mit
 nur `rf` und `xgb` braucht weder PyTorch noch Modellgewichte. TabPFN und TabFM
@@ -692,6 +693,22 @@ Modell eine weitere Architektur auf derselben Datengrundlage. Dafür entfällt
 der Kontaminationsvorbehalt, und TabICL ist ausdrücklich für große Tabellen
 gebaut, was zur Frage nach der Deckelung passt.
 
+**Eingebaut ist beides** (`--modelle tabicl`), benutzt wird **eines**: Die
+Arbeit vergleicht drei Fundamentmodelle, nicht vier. Welches, entscheidet die
+Hardware — ist in Colab keine Karte mit Rechenfähigkeit 8.0 zu bekommen,
+TabICL. Im Notebook sind es Abschnitt 8 (TabDPT) und Abschnitt 12 (TabICL),
+und der benutzte steht in jeder Ergebniszeile.
+
+Was TabICL **nicht** braucht, und TabDPT schon: eine Hülle.
+`TabICLClassifier` und `TabICLRegressor` sind richtige sklearn-Schätzer
+(`validate_data`, `LabelEncoder`, `classes_`, `predict_proba`) und passen
+unmittelbar in die Pipeline. `random_state` steht dort sogar schon auf 42;
+wir setzen `SEED` trotzdem ausdrücklich, damit der Wert nicht von einer
+Paketversion abhängt. Gesetzt werden außerdem nur `n_estimators` (die
+Voreinstellung 8), `batch_size` (8, reine Bündelung) und `verbose=False`.
+`device` bleibt offen, weil `resolve_torch_device(None)` von sich aus eine
+CUDA-Karte nimmt.
+
 #### Was dagegen spricht, und in die Limitationen gehört
 
 Genau die Stärke ist auch das Risiko: **Kontamination.** Playground-Datensätze
@@ -777,6 +794,8 @@ Hyperparameter:
 | `row_chunk_size` / `ffn_chunk_size` | zerlegt TabFMs Zwischenergebnisse passend zur Karte |
 | `seed` (TabDPT) | dasselbe wie `random_state`, nur an `predict()` übergeben |
 | `batch_size` (TabDPT) | zerlegt die Testzeilen in Durchgänge |
+| `batch_size` (TabICL) | bündelt TabICLs Ensemble-Mitglieder je Durchgang |
+| `verbose=False` (TabICL) | nimmt den Fortschrittsbalken aus der Ausgabe |
 | `verbose=False` (TabDPT) | nimmt den Fortschrittsbalken aus der Ausgabe |
 
 Alles andere bleibt auf der Voreinstellung der Bibliothek.
