@@ -283,7 +283,7 @@ danach, was gemessen und was abgeleitet ist.
 | `xgb` | XGBoost | — | — |
 | `tabpfn` | [TabPFN](https://github.com/PriorLabs/TabPFN) | TabPFN-3.5 | GPU nötig (auf CPU Grenze bei 5.000 Zeilen) |
 | `tabfm` | [TabFM](https://github.com/google-research/tabfm) (Google Research) | v1.0.0 | 500 Merkmale; GPU nötig, und das Gerät muss gesetzt werden |
-| `tabdpt` | [TabDPT](https://github.com/layer6ai-labs/TabDPT) (Layer 6 AI) | v1.3 | auf **echten** Tabellen vortrainiert; Schalter sitzen auf `predict()` |
+| `tabdpt` | [TabDPT](https://github.com/layer6ai-labs/TabDPT) (Layer 6 AI) | v1.3 | GPU mit **Rechenfähigkeit ≥ 8.0** nötig (L4, A100); auf **echten** Tabellen vortrainiert; Schalter sitzen auf `predict()` |
 
 Alle drei Fundamentmodelle werden erst beim Aufruf importiert — ein Lauf mit
 nur `rf` und `xgb` braucht weder PyTorch noch Modellgewichte. TabPFN und TabFM
@@ -606,6 +606,50 @@ danach **kein `rf` und `xgb` mehr** gerechnet wird: Die Installation zieht
 Anleitung darf dieselbe Laufzeit benutzen — `aggregate_ranks.py` importiert
 kein `scikit-learn`, es liest nur die Ergebnisdatei.
 
+#### TabDPT läuft nicht auf jeder GPU, und das ist ein Fehler in TabDPT
+
+Beobachtet am 02.12.2026 auf einer Colab-T4: **jeder** Datensatz bricht ab mit
+
+```
+RuntimeError: No available kernel. Aborting execution.
+```
+
+Der Grund steht in `tabdpt/utils.py`, im Dekorator `flash_context`:
+
+```python
+if getattr(self, "use_flash", False):
+    assert torch.cuda.is_available(), "FlashAttention requires CUDA support"
+    bf_support = torch.cuda.get_device_capability()[0] >= 8
+    dtype = torch.bfloat16 if bf_support else torch.float16
+    with (torch.autocast(device_type="cuda", dtype=dtype),
+          sdpa_kernel(SDPBackend.FLASH_ATTENTION)):
+        return func(self, *args, **kwargs)
+```
+
+`use_flash` ist auf `True` voreingestellt. `sdpa_kernel(SDPBackend.FLASH_ATTENTION)`
+lässt **nur** FlashAttention zu — und die gibt es erst ab Rechenfähigkeit 8.0
+(PyTorch: „Flash attention only supports gpu architectures in the range
+[sm80, sm121]"). Auf einer T4 (7.5) bleibt damit kein einziger Kern übrig.
+
+Bemerkenswert daran: Die Zeile darüber wählt `float16`, wenn die Karte kein
+bfloat16 kann — die Autoren haben also an ältere Karten gedacht, machen diesen
+Zweig durch die Kerneinschränkung aber unerreichbar.
+
+Zwei Folgen für uns:
+
+1. **TabDPT braucht eine L4 oder A100.** `karte_pruefen()` in `run_models.py`
+   bricht deshalb vor dem ersten Datensatz ab, statt 34 Fehlerzeilen zu
+   schreiben, und nennt beide Auswege.
+2. **Die Rechenpräzision hängt an der Karte.** Mit `use_flash` rechnet TabDPT
+   unter `autocast` in bfloat16, ohne in float32. `--tabdpt-ohne-flash` ist
+   der Notausgang für eine schwächere Karte, **ändert aber das Ergebnis** —
+   er steht darum als `flashja`/`flashnein` in `modell_version`, und solche
+   Zeilen dürfen nicht mit den anderen gemischt werden.
+
+Das ist zugleich eine Einschränkung der Nachprüfbarkeit, die in die Arbeit
+gehört: Welche Karte gerechnet hat, steht in keiner Ergebnisspalte, und bei
+TabDPT entscheidet sie über die Präzision.
+
 #### Was dagegen spricht, und in die Limitationen gehört
 
 Genau die Stärke ist auch das Risiko: **Kontamination.** Playground-Datensätze
@@ -656,6 +700,7 @@ sich aus können.
 | `--tabdpt-kontext` | **ja** | Speicher und Zeit. Voreinstellung: alle Zeilen |
 | `--tabdpt-ensemble` | **ja** | Zeit. Voreinstellung: 8 Durchgänge |
 | `--tabdpt-ohne-compile` | praktisch keine | Notausgang, falls `torch.compile` mit `InductorError` abbricht |
+| `--tabdpt-ohne-flash` | **ja** (float32 statt bfloat16) | Notausgang unter Rechenfähigkeit 8.0; steht in `modell_version` |
 
 Bei Speichermangel verkleinert die Hauptschleife von selbst nur die
 **Häppchen** — erst auf 8192, dann halbierend bis 256. Den Kontext fasst sie

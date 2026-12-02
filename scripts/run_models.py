@@ -225,6 +225,22 @@ _TABDPT_HAEPPCHEN_JETZT = TABDPT_HAEPPCHEN
 # in einer Colab-Laufzeit klemmt, schaltet --tabdpt-ohne-compile es ab.
 TABDPT_COMPILE = True
 
+# TabDPT hat use_flash=True voreingestellt. Das ist keine Kleinigkeit: Der
+# Dekorator flash_context in tabdpt/utils.py schraenkt die Attention auf
+# FlashAttention ein und schaltet autocast ein -
+#
+#     bf_support = torch.cuda.get_device_capability()[0] >= 8
+#     dtype = torch.bfloat16 if bf_support else torch.float16
+#     with (torch.autocast(device_type="cuda", dtype=dtype),
+#           sdpa_kernel(SDPBackend.FLASH_ATTENTION)):
+#
+# - und FlashAttention gibt es erst ab Rechenfaehigkeit 8.0. Auf einer T4
+# (7.5) waehlt TabDPT also float16, laesst aber nur einen Kern zu, den es
+# dort nicht gibt: "RuntimeError: No available kernel. Aborting execution."
+# Die Praezision haengt damit an der Karte, weshalb karte_pruefen() einen
+# Lauf unter 8.0 abbricht, statt still etwas anderes zu messen.
+TABDPT_FLASH = True
+
 
 def tabfm_chunk_waehlen(gib):
     """Haeppchengroesse fuer eine Karte mit gib Gigabyte Speicher.
@@ -388,9 +404,12 @@ def modell_version(name):
         #
         # ens und kontext aendern das Ergebnis, haeppchen nicht. Zeilen mit
         # verschiedenem ens oder kontext duerfen nicht gemischt werden.
-        return "tabdpt {} ens{} kontext{} haeppchen{}".format(
+        # flash steht mit drin, weil es ueber autocast die Rechenpraezision
+        # bestimmt: mit flash bfloat16, ohne flash float32.
+        return "tabdpt {} ens{} kontext{} haeppchen{} flash{}".format(
             _paketversion("tabdpt"), TABDPT_ENSEMBLE,
-            TABDPT_KONTEXT or "alle", _TABDPT_HAEPPCHEN_JETZT or "auto")
+            TABDPT_KONTEXT or "alle", _TABDPT_HAEPPCHEN_JETZT or "auto",
+            "ja" if TABDPT_FLASH else "nein")
     return ""
 
 
@@ -504,7 +523,7 @@ def modell(name, aufgabe):
             # torch.cuda.is_available() else cpu)"), anders als TabFM.
             # verbose=False nimmt nur den tqdm-Balken aus der Ausgabe.
             _TABDPT_SCHAETZER[art] = bauart(
-                compile=TABDPT_COMPILE, verbose=False
+                compile=TABDPT_COMPILE, use_flash=TABDPT_FLASH, verbose=False
             )
         return TabDPTHuelle(
             _TABDPT_SCHAETZER[art], art,
@@ -822,6 +841,43 @@ def pakete_pruefen(modelle):
             "    pip install {}".format(", ".join(fehlt), " ".join(fehlt)))
 
 
+def karte_pruefen(modelle):
+    """Bricht ab, wenn die Karte TabDPT nicht tragen kann.
+
+    TabDPT schraenkt die Attention voreingestellt auf FlashAttention ein (zu
+    sehen bei TABDPT_FLASH), und die gibt es erst ab Rechenfaehigkeit 8.0.
+    Auf einer T4 bricht jeder Datensatz mit "No available kernel" ab - 34
+    Fehlerzeilen, jede mit einem Download davor. Also vorher nachsehen.
+
+    Der Ausweg --tabdpt-ohne-flash rechnet ohne autocast, also in float32
+    statt bfloat16. Das laeuft, misst aber eine andere Praezision; darum
+    steht flash in modell_version und solche Zeilen gehoeren nicht zu den
+    anderen.
+    """
+    if "tabdpt" not in modelle or not TABDPT_FLASH:
+        return
+    try:
+        import torch
+    except ImportError:
+        return
+    if not torch.cuda.is_available():
+        return
+    haupt, neben = torch.cuda.get_device_capability(0)
+    if haupt >= 8:
+        return
+    raise SystemExit(
+        "TabDPT braucht eine Karte mit Rechenfaehigkeit 8.0 oder mehr.\n"
+        "Hier ist es {} mit {}.{}.\n"
+        "TabDPT laesst voreingestellt nur FlashAttention zu, und die gibt es\n"
+        "auf dieser Karte nicht - jeder Datensatz bricht mit 'No available\n"
+        "kernel' ab.\n"
+        "  Entweder: Laufzeit mit L4 oder A100 waehlen (empfohlen).\n"
+        "  Oder: --tabdpt-ohne-flash anhaengen. Das rechnet dann in float32\n"
+        "  statt bfloat16 - eine andere Praezision, die in modell_version\n"
+        "  steht und nicht mit den uebrigen Zeilen gemischt werden darf."
+        .format(torch.cuda.get_device_name(0), haupt, neben))
+
+
 def gpu_bericht(modelle):
     """Was fuer eine Karte das ist, einmal am Anfang.
 
@@ -992,7 +1048,7 @@ def main():
     global DATA_DIR, OUT_FILE, TABPFN_VERSION, TABFM_BATCH, _TABFM_BATCH_JETZT
     global TABFM_CHUNK, TABFM_DTYPE
     global TABDPT_ENSEMBLE, TABDPT_KONTEXT, TABDPT_HAEPPCHEN
-    global _TABDPT_HAEPPCHEN_JETZT, TABDPT_COMPILE
+    global _TABDPT_HAEPPCHEN_JETZT, TABDPT_COMPILE, TABDPT_FLASH
 
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -1025,6 +1081,9 @@ def main():
                         help="Testzeilen je Durchgang bei TabDPT, 0 = Voreinstellung; aendert das Ergebnis nicht")
     parser.add_argument("--tabdpt-ohne-compile", action="store_true",
                         help="torch.compile bei TabDPT abschalten, falls es mit InductorError abbricht")
+    parser.add_argument("--tabdpt-ohne-flash", action="store_true",
+                        help="FlashAttention bei TabDPT abschalten, noetig unter Rechenfaehigkeit 8.0;"
+                             " aendert die Praezision auf float32 und steht in modell_version")
     args = parser.parse_args()
 
     # Faellt hier aus, bevor irgendetwas gerechnet wird.
@@ -1040,6 +1099,7 @@ def main():
     TABDPT_HAEPPCHEN = args.tabdpt_haeppchen
     _TABDPT_HAEPPCHEN_JETZT = TABDPT_HAEPPCHEN
     TABDPT_COMPILE = not args.tabdpt_ohne_compile
+    TABDPT_FLASH = not args.tabdpt_ohne_flash
     if args.daten:
         DATA_DIR = Path(args.daten)
     if args.ausgabe:
@@ -1063,6 +1123,7 @@ def main():
 
     pakete_pruefen(args.modelle)
     gpu_bericht(args.modelle)
+    karte_pruefen(args.modelle)
 
     aufgaben = [(s, m) for s in slugs for m in args.modelle]
     for i, (slug, name) in enumerate(aufgaben, 1):

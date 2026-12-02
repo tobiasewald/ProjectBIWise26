@@ -329,6 +329,60 @@ check("Meldung nennt beide Pakete und pip",
 check("unbekannter Modellname stoert nicht",
       rm.pakete_pruefen(["rf", "gibtsnicht"]) is None)
 
+print("\n=== Durchlauf: Karte fuer TabDPT pruefen ===")
+# TabDPT laesst voreingestellt nur FlashAttention zu, und die gibt es erst ab
+# Rechenfaehigkeit 8.0. Auf einer T4 brach jeder Datensatz mit "No available
+# kernel" ab. Das muss vor dem ersten Datensatz auffallen.
+import sys as _sys  # noqa: E402
+import types as _types  # noqa: E402
+
+
+def _torch_mit(faehigkeit, cuda=True):
+    """Winziger torch-Ersatz, der nur sagt, was fuer eine Karte da ist."""
+    stub = _types.ModuleType("torch")
+    stub.cuda = _types.SimpleNamespace(
+        is_available=lambda: cuda,
+        get_device_capability=lambda i=0: faehigkeit,
+        get_device_name=lambda i=0: "Testkarte",
+    )
+    return stub
+
+
+def _mit_karte(faehigkeit, modelle, cuda=True):
+    echt = _sys.modules.get("torch")
+    _sys.modules["torch"] = _torch_mit(faehigkeit, cuda)
+    try:
+        return rm.karte_pruefen(modelle)
+    finally:
+        if echt is None:
+            _sys.modules.pop("torch", None)
+        else:
+            _sys.modules["torch"] = echt
+
+
+check("ohne tabdpt keine Pruefung", _mit_karte((7, 5), ["rf", "tabfm"]) is None)
+check("T4 bricht ab",
+      _wirft(lambda: _mit_karte((7, 5), ["tabdpt"]), SystemExit))
+check("L4 geht durch", _mit_karte((8, 9), ["tabdpt"]) is None)
+check("A100 geht durch", _mit_karte((8, 0), ["tabdpt"]) is None)
+check("ohne CUDA keine Pruefung",
+      _mit_karte((7, 5), ["tabdpt"], cuda=False) is None)
+try:
+    _mit_karte((7, 5), ["tabdpt"])
+    _k = ""
+except SystemExit as exc:
+    _k = str(exc)
+check("Meldung nennt beide Auswege",
+      "L4" in _k and "--tabdpt-ohne-flash" in _k, _k[:50])
+
+rm.TABDPT_FLASH = False
+check("ohne flash keine Pruefung", _mit_karte((7, 5), ["tabdpt"]) is None)
+check("flashnein steht in der Version",
+      "flashnein" in rm.modell_version("tabdpt"), rm.modell_version("tabdpt"))
+rm.TABDPT_FLASH = True
+check("flashja steht in der Version",
+      "flashja" in rm.modell_version("tabdpt"), rm.modell_version("tabdpt"))
+
 print("\n=== Durchlauf: ganze Kette auf Minidaten ===")
 mini = WORK / "mdata" / "mini"
 mini.mkdir(parents=True, exist_ok=True)
@@ -673,12 +727,14 @@ rm.TABDPT_KONTEXT = 0
 rm._TABDPT_HAEPPCHEN_JETZT = 0
 check("Version nennt Ensemble, Kontext und Haeppchen",
       rm.modell_version("tabdpt").startswith("tabdpt ")
-      and rm.modell_version("tabdpt").endswith("ens8 kontextalle haeppchenauto"),
+      and rm.modell_version("tabdpt").endswith(
+          "ens8 kontextalle haeppchenauto flashja"),
       rm.modell_version("tabdpt"))
 rm.TABDPT_KONTEXT = 2048
 rm._TABDPT_HAEPPCHEN_JETZT = 4096
 check("gesetzter Kontext steht in der Version",
-      rm.modell_version("tabdpt").endswith("ens8 kontext2048 haeppchen4096"),
+      rm.modell_version("tabdpt").endswith(
+          "ens8 kontext2048 haeppchen4096 flashja"),
       rm.modell_version("tabdpt"))
 rm.TABDPT_KONTEXT = 0
 rm._TABDPT_HAEPPCHEN_JETZT = 0

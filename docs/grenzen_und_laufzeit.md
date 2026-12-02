@@ -43,6 +43,12 @@ Zeilen vorgesehen und heißt im Projekt `--deckel 0`.
 | TabFM 1.0.0 | keine | Speicherfehler, dann quadratisch wachsende Rechenzeit | `max_num_rows` deckelt den Kontext |
 | TabDPT 1.3 | keine | Speicherfehler (laut eigener Doku) | `context_size` deckelt den Kontext |
 
+TabDPT hat dafür eine Grenze anderer Art: Es braucht eine GPU mit
+**Rechenfähigkeit ≥ 8.0** (L4, A100). Auf einer T4 bricht jeder Datensatz ab,
+weil TabDPT die Attention voreingestellt auf FlashAttention einschränkt und
+die es dort nicht gibt. Siehe `README.md`, Abschnitt „TabDPT läuft nicht auf
+jeder GPU".
+
 ### TabPFN: die einzige echte Grenze
 
 TabPFN prüft die Zeilenzahl und **bricht ab**, es warnt nicht:
