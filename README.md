@@ -650,6 +650,48 @@ Das ist zugleich eine Einschränkung der Nachprüfbarkeit, die in die Arbeit
 gehört: Welche Karte gerechnet hat, steht in keiner Ergebnisspalte, und bei
 TabDPT entscheidet sie über die Präzision.
 
+#### TabICL wäre der Ausweg, wenn keine passende Karte da ist
+
+Geprüft am 02.12.2026 im Quelltext von [TabICL](https://github.com/soda-inria/tabicl)
+(Version 2.2.0 auf PyPI), weil sich die Frage stellt, sobald nur eine T4
+verfügbar ist. TabICL macht an genau der Stelle das Gegenteil von TabDPT
+(`_model/attention.py`):
+
+```python
+if HAS_FLASH_ATTN3 and _use_flash_attn3 and q.is_cuda and attn_mask is None and dropout_p == 0.0:
+    ...
+else:
+    out = F.scaled_dot_product_attention(q, k, v, attn_mask, dropout_p)
+```
+
+Kein `sdpa_kernel(...)` — PyTorch wählt also selbst, was die Karte kann.
+FlashAttention-3 wird nur benutzt, wenn das separate Paket
+`flash_attn_interface` installiert ist (`try`/`except ImportError`), und das
+ist in Colab nicht der Fall. `use_amp` und `use_fa3` stehen auf `"auto"` und
+richten sich nach Datengröße und Gerät, statt etwas zu erzwingen. Der
+autocast-Aufruf in `_model/inference.py` gibt **keinen** dtype mit
+(`torch.autocast(device_type=self.exe_device.type)`), es gilt also die
+PyTorch-Vorgabe float16 — und float16-Tensorkerne hat eine T4, anders als
+bfloat16.
+
+| | TabDPT 1.3 | TabICL 2.2.0 |
+|---|---|---|
+| läuft auf T4 | **nein** (`No available kernel`) | **ja** |
+| Präzision auf CUDA | bfloat16, ab Rechenfähigkeit 8.0 | float16 (autocast-Vorgabe) |
+| Regression | ja | ja, erst ab v2 (`tabicl-regressor-v2-20260212.ckpt`) |
+| Lizenz | Apache-2.0 | BSD 3-Clause |
+| `scikit-learn` | nicht beobachtet | `>=1.3.0`, verschiebt 1.6.1 also nicht |
+| Vortraining | **echte** Tabellen | synthetischer Prior |
+| sklearn-Schnittstelle | braucht eine Hülle | `classes_`, `predict_proba`, `random_state=42` von sich aus |
+
+Der Preis ist inhaltlich, nicht technisch: TabDPT ist als drittes
+Fundamentmodell gewählt, **weil** es auf echten Tabellen vortrainiert ist —
+es prüft, ob die Herkunft der Trainingsdaten einen Unterschied macht. TabICL
+hat wie TabPFN und TabFM einen synthetischen Prior, dann wäre das dritte
+Modell eine weitere Architektur auf derselben Datengrundlage. Dafür entfällt
+der Kontaminationsvorbehalt, und TabICL ist ausdrücklich für große Tabellen
+gebaut, was zur Frage nach der Deckelung passt.
+
 #### Was dagegen spricht, und in die Limitationen gehört
 
 Genau die Stärke ist auch das Risiko: **Kontamination.** Playground-Datensätze
