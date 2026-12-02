@@ -177,6 +177,22 @@ python scripts/run_models.py --deckel 0
 python scripts/run_models.py --deckel 20000 --modelle tabfm --only s5e1
 ```
 
+Vor dem ersten Datensatz prüft das Skript, ob die Pakete der angeforderten
+Modelle überhaupt da sind, und bricht sonst ab:
+
+```
+Diese Pakete fehlen: tabdpt
+Erst installieren, sonst gibt es nur Fehlerzeilen:
+    pip install tabdpt
+```
+
+Das hat einen gemessenen Grund. Ohne diese Prüfung fing die Hauptschleife den
+`ModuleNotFoundError` je Datensatz ab und schrieb eine Fehlerzeile — bei einem
+vergessenen `pip install tabdpt` also 34 davon, und weil `--laden` vorher
+greift, wurde für jede erst der Datensatz von Kaggle heruntergeladen. Geprüft
+wird mit `find_spec`, das Paket also nicht geladen: Bei `--modelle rf xgb`
+soll `torch` gar nicht erst importiert werden.
+
 `--deckel` sagt, wie viele Zeilen je Datensatz benutzt werden; `0` heißt alle.
 Der **Name der Variante folgt aus der Zahl** und wird nicht getrennt
 angegeben: `10000` → `n10000`, `20000` → `n20000`, `0` → `voll`. Damit kann in

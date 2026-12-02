@@ -306,6 +306,29 @@ check("Hin und zurueck trifft sich",
 check("verschiedene Deckel, verschiedene Namen",
       len({rm.variante_name(d) for d in (0, 10000, 20000, 50000)}) == 4)
 
+print("\n=== Durchlauf: Pakete vorab pruefen ===")
+# Ein vergessenes 'pip install tabdpt' hat einmal 34 Fehlerzeilen erzeugt,
+# und weil --laden vorher greift, wurde fuer jede erst der Datensatz
+# heruntergeladen. Das muss vor dem ersten Datensatz auffallen.
+import importlib.util as _ilu  # noqa: E402
+
+check("rf und xgb gehen durch", rm.pakete_pruefen(["rf", "xgb"]) is None)
+# Auf einem Rechner, auf dem tabdpt installiert ist, darf die Pruefung
+# natuerlich nicht abbrechen - dann ist das hier nichts zu testen.
+check("fehlendes Paket bricht ab",
+      _wirft(lambda: rm.pakete_pruefen(["tabdpt"]), SystemExit)
+      or _ilu.find_spec("tabdpt") is not None)
+try:
+    rm.pakete_pruefen(["tabdpt", "tabfm"])
+    _meldung = ""
+except SystemExit as exc:
+    _meldung = str(exc)
+check("Meldung nennt beide Pakete und pip",
+      _meldung == "" or ("tabdpt" in _meldung and "tabfm" in _meldung
+                         and "pip install" in _meldung), _meldung[:60])
+check("unbekannter Modellname stoert nicht",
+      rm.pakete_pruefen(["rf", "gibtsnicht"]) is None)
+
 print("\n=== Durchlauf: ganze Kette auf Minidaten ===")
 mini = WORK / "mdata" / "mini"
 mini.mkdir(parents=True, exist_ok=True)

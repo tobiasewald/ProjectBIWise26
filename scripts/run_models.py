@@ -789,6 +789,39 @@ def _version_ruhig(name):
         return ""
 
 
+PAKET_FUER = {
+    "rf": "sklearn", "xgb": "xgboost", "tabpfn": "tabpfn",
+    "tabfm": "tabfm", "tabdpt": "tabdpt",
+}
+
+
+def pakete_pruefen(modelle):
+    """Bricht ab, wenn ein Paket fehlt - vor dem ersten Datensatz.
+
+    Ohne diese Pruefung faengt die Hauptschleife den ImportError je Datensatz
+    ab und schreibt eine Fehlerzeile. Bei einem vergessenen
+    'pip install tabdpt' waren das 34 Zeilen, und weil --laden davor greift,
+    wurde fuer jede davon erst der Datensatz heruntergeladen. Die Zeilen sind
+    harmlos (die Auswertung filtert nach status=ok), die halbe Stunde
+    Wartezeit ist es nicht.
+
+    Geprueft wird mit find_spec, also ohne das Paket zu laden: torch zu
+    importieren kostet Sekunden, und bei --modelle rf xgb soll das gar nicht
+    passieren.
+    """
+    import importlib.util
+
+    fehlt = sorted({
+        PAKET_FUER[m] for m in modelle
+        if m in PAKET_FUER and importlib.util.find_spec(PAKET_FUER[m]) is None
+    })
+    if fehlt:
+        raise SystemExit(
+            "Diese Pakete fehlen: {}\n"
+            "Erst installieren, sonst gibt es nur Fehlerzeilen:\n"
+            "    pip install {}".format(", ".join(fehlt), " ".join(fehlt)))
+
+
 def gpu_bericht(modelle):
     """Was fuer eine Karte das ist, einmal am Anfang.
 
@@ -814,6 +847,11 @@ def gpu_bericht(modelle):
     haupt, neben = torch.cuda.get_device_capability(0)
     gib = torch.cuda.get_device_properties(0).total_memory / 1024 ** 3
     print("GPU: {} | Rechenfaehigkeit {}.{} | {:.1f} GiB".format(name, haupt, neben, gib))
+    # Alles Folgende betrifft nur TabFM: die Praezision, die Haeppchen und
+    # die Attention-Kerne. Bei einem TabPFN- oder TabDPT-Lauf stand hier
+    # sonst eine Warnung ueber ein Modell, das gar nicht gerechnet wird.
+    if "tabfm" not in modelle:
+        return
     if haupt < 8 and TABFM_DTYPE == "bfloat16":
         print("  Achtung: Diese Karte hat keine bfloat16-Tensorkerne (erst ab 8.0).")
         print("  TabFM rechnet trotzdem, aber um ein Vielfaches langsamer.")
@@ -1023,6 +1061,7 @@ def main():
     # Klein nach gross, damit bei einem Abbruch schon Ergebnisse da sind.
     slugs.sort(key=lambda s: int(features[s]["n_zeilen"]))
 
+    pakete_pruefen(args.modelle)
     gpu_bericht(args.modelle)
 
     aufgaben = [(s, m) for s in slugs for m in args.modelle]
