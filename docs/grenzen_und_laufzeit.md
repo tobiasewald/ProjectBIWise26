@@ -254,26 +254,33 @@ Das ist die Unterscheidung, auf die es in der Arbeit ankommt:
   der Doku der Autoren, ist von uns aber nicht ausprobiert.
 
 **Das ist nachmessbar, und das Nötige ist eingebaut.** `--deckel` ersetzt die
-feste Zahl 10.000; der Name der Variante folgt aus ihr, sodass ein Lauf mit
-20.000 Zeilen unter `n20000` landet und die Hauptauswertung nicht berühren
-kann. Abschnitt 11 des Colab-Notebooks rechnet S5E1 und S5E5 mit 20.000
-Zeilen und stellt die Zeiten daneben:
+feste Zahl 10.000; der Name der Variante folgt aus ihr, sodass solche Läufe
+unter `n5000` und `n20000` landen und die Hauptauswertung nicht berühren
+können.
 
-| | erwartet |
+Abschnitt 11 des Colab-Notebooks misst S5E1 und S5E5 **zweimal in derselben
+Sitzung**, mit 5.000 und mit 20.000 Zeilen. Viermal so viele Zeilen:
+
+| | erwarteter Faktor |
 |---|---|
-| linear | doppelte Zeit, je Datensatz etwa 14 Minuten |
-| quadratisch | **vierfache** Zeit, je Datensatz etwa 28 Minuten |
+| linear | **4×** |
+| quadratisch | **16×** |
 
-Der Unterschied ist groß genug, um ihn nicht zu verwechseln. Zwei
-Voraussetzungen, damit der Vergleich gilt:
+Beide Punkte werden neu gemessen, statt gegen den Lauf vom 15.11. zu
+vergleichen. Das ist der Kern: Colab teilt bei jeder Sitzung eine andere
+Karte zu, und ein Vergleich über zwei Sitzungen hinweg hätte genau den Fehler,
+der in den Daten schon steckt — S5E3 wurde auf einer T4 gemessen, alles
+andere auf einer L4.
 
-- **Dieselbe Laufzeit wie der 10.000er-Lauf.** Über zwei Colab-Sitzungen
-  hinweg könnte eine andere Karte rechnen — genau das ist bei S5E3 passiert.
-- **Dieselbe `modell_version`.** Häppchen- und Bündelgröße müssen
-  übereinstimmen; wird bei 20.000 Zeilen der Speicher knapp, halbiert die
-  Hauptschleife von selbst und die Zeiten sind nicht mehr vergleichbar. Die
-  Häppchengröße ist in der Zelle deshalb auf `2048` festgenagelt, und die
-  Auswertungszelle warnt, wenn die Versionen auseinandergehen.
+Zwei weitere Voraussetzungen:
+
+- **Rechenfähigkeit 8.0 oder mehr** (L4, A100). Auf einer T4 rechnet TabFM
+  bfloat16 ohne passende Tensorkerne und ist um ein Vielfaches langsamer.
+- **Dieselbe `modell_version` in beiden Zeilen.** Die Häppchengröße ist
+  deshalb festgenagelt; wird bei 20.000 Zeilen der Speicher knapp, halbiert
+  die Hauptschleife die Bündelgröße von selbst, und gemessen wäre die
+  Bündelung statt der Folgenlänge. Die Auswertungszelle sagt es, wenn das
+  passiert.
 
 Solange diese Messung nicht vorliegt, bleiben die 22,4 h eine Hochrechnung
 und müssen in der Arbeit als solche stehen.
