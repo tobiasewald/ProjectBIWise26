@@ -243,6 +243,11 @@ Wert im Checkpoint selbst. Technisch bindet die Grenze also nicht mehr — als
 gemeinsame Datenmenge für alle vier Modelle bleibt sie trotzdem eine
 Entscheidung, die getroffen werden muss.
 
+Die Grenzen aller fünf Modelle nebeneinander, dazu die gemessenen Laufzeiten
+und die vollständige Hochrechnung für einen Lauf auf allen Zeilen, stehen in
+[`docs/grenzen_und_laufzeit.md`](docs/grenzen_und_laufzeit.md) — getrennt
+danach, was gemessen und was abgeleitet ist.
+
 ### Die Fundamentmodelle
 
 | `--modelle` | Modell | Gewichte | Grenzen |
