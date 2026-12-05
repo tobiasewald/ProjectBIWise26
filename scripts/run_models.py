@@ -1183,6 +1183,43 @@ def rechne_mit_rueckfall(slug, name, variante, zeile, metrik_text):
             }
 
 
+def token_pruefen(laden, slugs):
+    """Bricht ab, wenn fuer --laden kein Kaggle-Token da ist.
+
+    read_token() beendet das Programm mit sys.exit, und das ist ein
+    SystemExit - keine Exception. Das 'except Exception' um hole_daten()
+    faengt es deshalb NICHT, und der ganze Lauf stirbt beim ersten fehlenden
+    Datensatz, ohne eine Zeile zu schreiben. In Colab ist die Meldung dabei
+    nicht zu sehen: subprocess schreibt auf Dateideskriptor 1, und den hat der
+    Jupyter-Kern nicht umgebogen.
+
+    Also dieselbe Logik wie bei pakete_pruefen(): lieber vorher laut, als
+    mitten im Lauf stumm. Geprueft wird nur, wenn tatsaechlich etwas geladen
+    werden muesste - ein Lauf auf schon vorhandenen Daten braucht kein Token.
+    """
+    if not laden:
+        return
+    fehlende = [s for s in slugs
+                if not (DATA_DIR / s / "train.csv").is_file()]
+    if not fehlende:
+        return
+
+    import download_competitions as dl
+
+    try:
+        dl.read_token()
+    except SystemExit as grund:
+        raise SystemExit(
+            "{}\n\n"
+            "{}, die noch nicht in {} liegen; der erste ist {}.\n"
+            "Ohne Token bricht der Lauf beim ersten davon ab, ohne eine "
+            "Ergebniszeile zu schreiben.".format(
+                grund,
+                "Betroffen ist 1 Datensatz" if len(fehlende) == 1
+                else "Betroffen sind {} Datensaetze".format(len(fehlende)),
+                DATA_DIR, fehlende[0]))
+
+
 def main():
     global DATA_DIR, OUT_FILE, TABPFN_VERSION, TABPFN_GRENZEN_AUS
     global TABFM_BATCH, _TABFM_BATCH_JETZT
@@ -1274,6 +1311,7 @@ def main():
     slugs.sort(key=lambda s: int(features[s]["n_zeilen"]))
 
     pakete_pruefen(args.modelle)
+    token_pruefen(args.laden, slugs)
     gpu_bericht(args.modelle)
     karte_pruefen(args.modelle)
 

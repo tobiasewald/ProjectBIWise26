@@ -449,6 +449,77 @@ finally:
     _sys.modules.pop("tabicl", None)
 
 
+print("\n=== Durchlauf: Token vorab pruefen ===")
+# read_token() beendet das Programm mit sys.exit, also SystemExit - und das
+# ist keine Exception. Das "except Exception" um hole_daten() faengt es
+# nicht, der Lauf stirbt beim ersten fehlenden Datensatz ohne eine Zeile.
+# In Colab ist die Meldung dabei unsichtbar, weil subprocess auf
+# Dateideskriptor 1 schreibt. Deshalb: vorher laut.
+_token_umgebung = os.environ.get("KAGGLE_API_TOKEN")
+_daten_vorher = rm.DATA_DIR
+_pt_vorher, _ht_vorher = dl.PROJECT_TOKEN_FILE, dl.TOKEN_FILE
+dl.PROJECT_TOKEN_FILE = WORK / "kein_projekt_token"
+dl.TOKEN_FILE = WORK / "kein_home_token"
+rm.DATA_DIR = WORK / "tokendaten"
+(rm.DATA_DIR / "da").mkdir(parents=True, exist_ok=True)
+(rm.DATA_DIR / "da" / "train.csv").write_text("a;b\n1;2\n", encoding="utf-8")
+try:
+    os.environ.pop("KAGGLE_API_TOKEN", None)
+
+    check("ohne --laden wird nichts geprueft",
+          rm.token_pruefen(False, ["fehlt1", "fehlt2"]) is None)
+    check("liegen die Daten schon da, braucht es kein Token",
+          rm.token_pruefen(True, ["da"]) is None)
+
+    try:
+        rm.token_pruefen(True, ["da", "fehlt1", "fehlt2"])
+        check("fehlendes Token bricht vorab ab", False, "kein Abbruch")
+    except SystemExit as grund:
+        text = str(grund)
+        check("fehlendes Token bricht vorab ab", True)
+        check("die Meldung nennt die Zahl der fehlenden Datensaetze",
+              "Betroffen sind 2 Datensaetze" in text, text[-200:])
+        check("die Meldung nennt den ersten fehlenden",
+              "fehlt1" in text, text[-200:])
+        check("die Meldung nennt den Datenordner",
+              str(rm.DATA_DIR) in text, text[-200:])
+        check("die Anleitung von read_token bleibt erhalten",
+              "KGAT_" in text, text[:120])
+
+    try:
+        rm.token_pruefen(True, ["da", "fehlt1"])
+        check("Einzahl bei einem Datensatz", False, "kein Abbruch")
+    except SystemExit as grund:
+        check("Einzahl bei einem Datensatz",
+              "Betroffen ist 1 Datensatz" in str(grund), str(grund)[-120:])
+
+    os.environ["KAGGLE_API_TOKEN"] = TOKEN
+    check("mit Token laeuft es durch",
+          rm.token_pruefen(True, ["da", "fehlt1"]) is None)
+    # Das Token darf in keiner Meldung landen, auch nicht gekuerzt.
+    os.environ.pop("KAGGLE_API_TOKEN", None)
+    dl.PROJECT_TOKEN_FILE.write_text(TOKEN, encoding="utf-8")
+    try:
+        rm.token_pruefen(True, ["fehlt1"])
+        check("Token aus der Datei genuegt ebenfalls", True)
+    except SystemExit as grund:
+        check("Token aus der Datei genuegt ebenfalls", False, str(grund)[:80])
+    dl.PROJECT_TOKEN_FILE.unlink()
+    try:
+        rm.token_pruefen(True, ["fehlt1"])
+        check("ohne Datei wieder Abbruch", False, "kein Abbruch")
+    except SystemExit as grund:
+        check("das Token steht nicht in der Meldung",
+              TOKEN not in str(grund) and TOKEN[5:15] not in str(grund))
+finally:
+    dl.PROJECT_TOKEN_FILE, dl.TOKEN_FILE = _pt_vorher, _ht_vorher
+    rm.DATA_DIR = _daten_vorher
+    if _token_umgebung is None:
+        os.environ.pop("KAGGLE_API_TOKEN", None)
+    else:
+        os.environ["KAGGLE_API_TOKEN"] = _token_umgebung
+
+
 print("\n=== Durchlauf: TabPFN oberhalb der Vortrainingsgrenze ===")
 # Zwei verschiedene Decken, die in einer Leiter leicht verwechselt werden:
 # Die Weigerung des Pakets (TabPFNValidationError) kommt bei einer festen

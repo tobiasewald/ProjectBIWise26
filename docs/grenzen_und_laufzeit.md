@@ -385,11 +385,37 @@ Anteil nicht: Sie ist die Größe der Aufmerksamkeitsmatrix und nichts sonst.
 Deshalb steht sie in der Auswertung neben der Zeit, und deshalb ist sie die
 Zahl, an der sich quadratisches Wachstum zeigt.
 
+### Was beim ersten Versuch schiefging
+
+Der erste Lauf am 05.12.2026 lieferte auf jeder Stufe nur „Keine
+Ergebniszeile" — und das lag an zwei Fehlern, die sich gegenseitig verdeckt
+haben.
+
+Der erste: `read_token()` beendet das Programm mit `sys.exit`, und das löst
+ein `SystemExit` aus. Das ist keine `Exception`, also fängt es das
+`except Exception` um den Download nicht. War das Kaggle-Token in der
+Colab-Laufzeit nicht gesetzt — nach einem Neustart ist es das nicht —, starb
+der ganze Lauf beim ersten fehlenden Datensatz, ohne eine Zeile zu schreiben.
+
+Der zweite: Die Leiter startet `run_models.py` über `subprocess`, und das
+schreibt auf Dateideskriptor 1. Umgebogen hat der Jupyter-Kern nur
+`sys.stdout`; Deskriptor 1 zeigt weiter auf das Server-Log von Colab. Die
+Fehlermeldung war also vorhanden, nur nicht sichtbar, und zu sehen war
+ausschließlich die Folge: keine Ergebniszeile.
+
+Beides ist behoben — `token_pruefen()` prüft vorab, und die Zelle liest die
+Ausgabe über eine Pipe —, und beides ist eine Lehre fürs Protokoll: Eine
+Messvorrichtung, die eine Fehlermeldung verschluckt, misst nicht, sie
+schweigt nur lauter. Dieselbe Sorte Fehler wie der vergessene
+`pip install tabdpt`, der 34 Fehlerzeilen und eine halbe Stunde Download
+gekostet hat.
+
 ### Was dabei herauskommt, steht noch nicht hier
 
-Die Leiter ist gebaut und trocken geprüft, aber nicht gelaufen. Die Zahlen
-trägt der nächste Colab-Lauf nach. Bis dahin gilt für die Arbeit weiter, was
-unten steht.
+Die Leiter ist gebaut, trocken geprüft und einmal am echten Fehlerfall
+nachgestellt, aber noch nicht erfolgreich gelaufen. Die Zahlen trägt der
+nächste Colab-Lauf nach. Bis dahin gilt für die Arbeit weiter, was unten
+steht.
 
 ## Was daraus für die Arbeit folgt
 

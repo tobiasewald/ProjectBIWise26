@@ -193,6 +193,23 @@ greift, wurde für jede erst der Datensatz von Kaggle heruntergeladen. Geprüft
 wird mit `find_spec`, das Paket also nicht geladen: Bei `--modelle rf xgb`
 soll `torch` gar nicht erst importiert werden.
 
+Dieselbe Begründung gilt für das Kaggle-Token: `read_token()` beendet das
+Programm mit `sys.exit`, und das ist ein `SystemExit` — **keine** `Exception`.
+Das `except Exception` um `hole_daten()` fängt es deshalb nicht, und ohne
+Token stirbt der ganze Lauf beim ersten fehlenden Datensatz, ohne eine
+einzige Zeile zu schreiben. Mit `--laden` prüft `token_pruefen()` das
+deshalb vorab, und nur dann, wenn tatsächlich etwas zu laden ist: Ein Lauf
+auf schon vorhandenen Daten braucht kein Token.
+
+Aufgefallen ist das erst in Colab, und zwar doppelt verdeckt: Die Leiter in
+Abschnitt 13 startet `run_models.py` über `subprocess`, und das schreibt auf
+Dateideskriptor 1. Den hat der Jupyter-Kern nicht umgebogen — umgebogen ist
+nur `sys.stdout`. Die Fehlermeldung landete also im Server-Log von Colab und
+nicht in der Zelle, und zu sehen war nur, *dass* keine Ergebniszeile ankam.
+Die Zelle liest die Ausgabe jetzt über eine Pipe und gibt sie mit `print()`
+weiter, und `python -u` schaltet dabei die Pufferung ab, die bei einer Pipe
+sonst greift.
+
 `--deckel` sagt, wie viele Zeilen je Datensatz benutzt werden; `0` heißt alle.
 Der **Name der Variante folgt aus der Zahl** und wird nicht getrennt
 angegeben: `10000` → `n10000`, `20000` → `n20000`, `0` → `voll`. Damit kann in
