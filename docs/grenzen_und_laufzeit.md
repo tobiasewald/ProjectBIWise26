@@ -84,6 +84,12 @@ Gewichtsdatei, und die liegt nur in Colab. Bekannt ist: **er ist mindestens
 `ignore_pretraining_limits` durch. Die oft zitierten „10.000 Zeilen von
 TabPFN" sind der Wert von TabPFN-**2** und binden uns nicht.
 
+Auslesen lässt sich der Wert auch ohne die Datei zu öffnen: Die Leiter in
+Abschnitt 13 des Notebooks steigt, bis `TabPFNValidationError` kommt. Die
+Stufe darunter ist dann die Grenze, auf den Stufenschritt genau. Das ist
+zitierbar als Messung an unserem Checkpoint, nicht als Angabe aus der
+Dokumentation.
+
 Zwei weitere Grenzen von TabPFN, die nichts mit der Tabellengröße zu tun
 haben, aber in der Arbeit erwähnt werden sollten:
 
@@ -312,6 +318,78 @@ Solange diese Messung nicht vorliegt, bleiben die 22,4 h eine Hochrechnung
 und müssen in der Arbeit als solche stehen.
 
 ---
+
+## Die Lastmessung: wie hoch geht es wirklich?
+
+Alles oben ist entweder Quelltext oder Hochrechnung. Die Frage, bei welcher
+Zeilenzahl TabICL und TabPFN auf **unserer** Karte tatsächlich aufhören, ist
+damit nicht beantwortet — eine Hochrechnung kennt die Karte nicht. Abschnitt
+13 des Notebooks beantwortet sie durch Messen: 25.000 Zeilen, dann jede Stufe
+das Doppelte, bis etwas bricht.
+
+Verdoppeln statt Vervierfachen, weil die Decke so auf die Hälfte genau
+bestimmt ist statt auf den Faktor vier. Jede Stufe schreibt ihre Zeile
+sofort; ein Abbruch von Colab kostet höchstens die laufende Stufe.
+
+### Zwei Decken, die man nicht verwechseln darf
+
+| Decke | Erkennungszeichen | Was sie aussagt |
+|---|---|---|
+| Weigerung des Pakets | `TabPFNValidationError`, „pretraining limits" | TabPFN rechnet oberhalb seiner Vortrainingsgrenze **nicht**, auch wenn die Karte könnte. |
+| Speicher der Karte | `torch.OutOfMemoryError` | Die echte Lastgrenze. |
+
+Nur die zweite ist eine Aussage über die Hardware. Die erste ist eine
+Entscheidung von Prior Labs, und `ignore_pretraining_limits=True` übergeht
+sie — im Skript als `--tabpfn-ohne-grenzen`. Wer so rechnet, benutzt das
+Modell **außerhalb seiner Spezifikation**; das gehört in die Arbeit, falls
+solche Zahlen darin vorkommen. Damit es nicht untergeht, trägt jede so
+entstandene Zeile `grenzenaus` in `modell_version`.
+
+TabICL hat keine solche Weigerung. Es verkleinert bei Speichermangel von
+selbst die Bündelgröße (8 → 4 → 2 → 1) und schreibt in jeden Versuch eine
+Zeile; die gemeldete Decke ist die nach `batch1`, also die tiefste, die das
+Modell hergibt.
+
+### Warum S4E7 und was das einschränkt
+
+S4E7 hat 11.504.798 Zeilen. Die Leiter geht dort nie die Zeilen aus, sie
+endet nur, wenn das Modell endet — bei jedem anderen Datensatz wäre nicht
+unterscheidbar, ob die Decke am Modell lag oder an der Tabelle. Bei 50.000
+Zeilen hätten 29 von 33 Datensätzen genug Zeilen, bei 200.000 noch 24, bei
+500.000 noch 21, bei 1.000.000 nur noch 4.
+
+Der Preis: S4E7 hat bloß **10 Merkmale**. Aufmerksamkeit wächst mit Zeilen
+*und* Spalten, die gefundene Zeilenzahl ist also die günstigste und nicht die
+allgemeine. Abschnitt 13c rechnet dieselbe Stufe deshalb auf S5E12 nach
+(700.000 Zeilen, 24 Merkmale). Fällt sie dort um, gilt die Zahl nur für
+schmale Tabellen, und genau so muss sie dann auch dastehen.
+
+### Was eine Stufe tatsächlich rechnet
+
+Der Deckel gilt für den ganzen Datensatz, danach wird fünffach gefaltet. Pro
+Fold sieht das Modell also etwa 80 % des Deckels als Kontext und 20 % als
+Testzeilen — und beides in **einer** Folge, denn ein Fold wird bei diesen
+Modellen nicht gestückelt (siehe TabFM oben, für TabICL und TabPFN gilt
+dasselbe). Die Spitze im Grafikspeicher, die jede Ergebniszeile in `hinweis`
+nennt, bezieht sich auf diese Folge. Fünf Folds heißt außerdem: die Stufe
+wird fünfmal gerechnet.
+
+### Warum der Speicher mehr sagt als die Zeit
+
+In der gemessenen Zeit stecken Laden, Vorverarbeitung und Fold-Aufteilung mit,
+und die wachsen linear. Sie drücken den Zeitfaktor nach unten und lassen
+quadratisches Wachstum linearer aussehen, als es ist — bei 10.000 Zeilen war
+dieser Anteil groß genug, dass TabICL zwischen 2.190 und 10.000 Zeilen nur den
+Faktor 1,48 brauchte statt 4,57. Die Spitze im Grafikspeicher hat diesen
+Anteil nicht: Sie ist die Größe der Aufmerksamkeitsmatrix und nichts sonst.
+Deshalb steht sie in der Auswertung neben der Zeit, und deshalb ist sie die
+Zahl, an der sich quadratisches Wachstum zeigt.
+
+### Was dabei herauskommt, steht noch nicht hier
+
+Die Leiter ist gebaut und trocken geprüft, aber nicht gelaufen. Die Zahlen
+trägt der nächste Colab-Lauf nach. Bis dahin gilt für die Arbeit weiter, was
+unten steht.
 
 ## Was daraus für die Arbeit folgt
 

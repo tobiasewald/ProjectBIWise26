@@ -779,6 +779,43 @@ Wer den Wert setzt, muss es in `modell_version` wiederfinden können — deshalb
 steht er dort, und Zeilen mit verschiedenem Kontext dürfen nicht gemischt
 werden.
 
+### Wie hoch geht es? Die Lastmessung
+
+Abschnitt 13 des Notebooks misst, bei welcher Zeilenzahl TabICL und TabPFN
+auf der vorhandenen Karte aufhören — gestuft von 25.000 Zeilen an, jede Stufe
+das Doppelte, bis etwas bricht. Gerechnet wird auf **S4E7**: 11.504.798
+Zeilen, dort gehen der Leiter nie die Zeilen aus, sie endet nur, wenn das
+Modell endet.
+
+Jede Stufe schreibt unter eigenem Variantennamen (`n25000`, `n50000`, …).
+`aggregate_ranks.py` nimmt immer nur *eine* Variante, die Zeilen können die
+Rangtabelle also nicht verunreinigen.
+
+Jede Ergebniszeile nennt jetzt in `hinweis` die **Spitze im Grafikspeicher**
+(`Grafikspeicher Spitze 8.90 GiB`). Das ist die Zahl, die sagt, wie weit es
+bis zur Kante ist — eine Laufzeit sagt das nicht, ein Lauf kann schnell sein
+und trotzdem einen Schritt vor dem Speicherfehler stehen. Sie steht in
+`hinweis` und nicht in einer eigenen Spalte, weil `append_row` nur für eine
+neue Datei eine Kopfzeile schreibt: Eine zusätzliche Spalte würde die Zeilen
+verschieben, die an die vorhandene Ergebnisdatei angehängt werden.
+
+Dabei sind **zwei verschiedene Decken** zu unterscheiden, und sie sehen in
+der Ausgabe ähnlich aus:
+
+| Decke | Erkennungszeichen | Aussage |
+|---|---|---|
+| Weigerung des Pakets | `TabPFNValidationError` | TabPFN rechnet oberhalb seiner Vortrainingsgrenze nicht, auch wenn die Karte könnte |
+| Speicher der Karte | `torch.OutOfMemoryError` | die echte Lastgrenze |
+
+Nur die zweite ist eine Aussage über die Hardware. Die erste lässt sich mit
+`--tabpfn-ohne-grenzen` übergehen — siehe die Tabelle unter „Was ungetunt
+heißt“, warum das in keinen Ergebnislauf gehört.
+
+Der Preis von S4E7: 10 Merkmale. Aufmerksamkeit wächst mit Zeilen *und*
+Spalten, die gefundene Zahl ist also die günstigste und nicht die allgemeine.
+Abschnitt 13c rechnet dieselbe Stufe deshalb auf S5E12 nach (700.000 Zeilen,
+24 Merkmale).
+
 ### Was „ungetunt“ heißt
 
 Gesetzt werden nur `random_state`, `n_jobs` und — bei den Fundamentmodellen —
@@ -797,8 +834,19 @@ Hyperparameter:
 | `batch_size` (TabICL) | bündelt TabICLs Ensemble-Mitglieder je Durchgang |
 | `verbose=False` (TabICL) | nimmt den Fortschrittsbalken aus der Ausgabe |
 | `verbose=False` (TabDPT) | nimmt den Fortschrittsbalken aus der Ausgabe |
+| `ignore_pretraining_limits` (TabPFN) | **nur bei `--tabpfn-ohne-grenzen`**, nur für die Lastmessung |
 
 Alles andere bleibt auf der Voreinstellung der Bibliothek.
+
+Die letzte Zeile ist die einzige, die eine Erklärung braucht, weil sie nach
+einer Stellschraube aussieht. Sie ist keine: `ignore_pretraining_limits`
+ändert am Modell nichts, es schaltet nur die Weigerung ab, überhaupt zu
+rechnen (`TabPFNValidationError`, siehe `docs/grenzen_und_laufzeit.md`).
+Trotzdem steht der Schalter **nicht** in den Ergebnisläufen, sondern nur in
+der Lastmessung von Abschnitt 13: Oberhalb seiner Vortrainingsgrenze ist
+TabPFN außerhalb seiner Spezifikation, und ein Ergebnis von dort wäre nicht
+mehr dasselbe Modell wie das, das Prior Labs beschreibt. Zeilen aus so einem
+Lauf tragen `grenzenaus` in `modell_version`.
 
 `batch_size` verdient eine Erklärung, weil es nach einer Stellschraube
 aussieht. TabFMs Voreinstellung ist **1**: Die 32 Ensemble-Mitglieder gehen

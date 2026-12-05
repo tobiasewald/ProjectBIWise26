@@ -449,6 +449,152 @@ finally:
     _sys.modules.pop("tabicl", None)
 
 
+print("\n=== Durchlauf: TabPFN oberhalb der Vortrainingsgrenze ===")
+# Zwei verschiedene Decken, die in einer Leiter leicht verwechselt werden:
+# Die Weigerung des Pakets (TabPFNValidationError) kommt bei einer festen
+# Zeilenzahl, der Speicherfehler der Karte kommt dort, wo die Karte endet.
+# Nur die zweite ist eine Aussage ueber die Last. Der Schalter trennt sie.
+
+
+class _TabPFNNachbildung:
+    def __init__(self, **schalter):
+        self.schalter = dict(schalter)
+
+    @classmethod
+    def create_default_for_version(cls, version):
+        bau = cls()
+        bau.schalter["version"] = version
+        return bau
+
+    def set_params(self, **neue):
+        self.schalter.update(neue)
+        return self
+
+
+class _TabPFNRegNachbildung(_TabPFNNachbildung):
+    pass
+
+
+_tabpfn_stub = _types.ModuleType("tabpfn")
+_tabpfn_stub.__version__ = "9.2.0"
+_tabpfn_stub.TabPFNClassifier = _TabPFNNachbildung
+_tabpfn_stub.TabPFNRegressor = _TabPFNRegNachbildung
+_tabpfn_konst = _types.ModuleType("tabpfn.constants")
+_tabpfn_konst.ModelVersion = {"V3_5": "v3.5", "V2": "v2"}
+_tabpfn_stub.constants = _tabpfn_konst
+_sys.modules["tabpfn"] = _tabpfn_stub
+_sys.modules["tabpfn.constants"] = _tabpfn_konst
+_grenzen_vorher = rm.TABPFN_GRENZEN_AUS
+try:
+    check("Voreinstellung laesst die Grenze stehen",
+          _grenzen_vorher is False, str(_grenzen_vorher))
+    rm.TABPFN_GRENZEN_AUS = False
+    k = rm.modell("tabpfn", "binaer")
+    check("ohne Schalter wird die Grenze nicht angetastet",
+          "ignore_pretraining_limits" not in k.schalter, str(k.schalter))
+    check("ohne Schalter kein Vermerk in der Version",
+          "grenzenaus" not in rm.modell_version("tabpfn"),
+          rm.modell_version("tabpfn"))
+
+    rm.TABPFN_GRENZEN_AUS = True
+    k = rm.modell("tabpfn", "binaer")
+    check("mit Schalter rechnet TabPFN weiter",
+          k.schalter.get("ignore_pretraining_limits") is True, str(k.schalter))
+    check("Startwert bleibt gesetzt",
+          k.schalter.get("random_state") == rm.SEED,
+          str(k.schalter.get("random_state")))
+    check("Schalter steht in der Version",
+          rm.modell_version("tabpfn").endswith("V3_5 grenzenaus"),
+          rm.modell_version("tabpfn"))
+    r = rm.modell("tabpfn", "regression")
+    check("auch der Regressor rechnet weiter",
+          r.schalter.get("ignore_pretraining_limits") is True,
+          str(r.schalter))
+
+    # Greift der Schalter nicht, muss das auffallen statt stillzuhalten:
+    # sonst kaeme die Weigerung des Pakets und saehe wie eine Decke aus.
+    class _Stur(_TabPFNNachbildung):
+        def set_params(self, **neue):
+            if "ignore_pretraining_limits" in neue:
+                raise ValueError("kennt den Schalter nicht")
+            return super().set_params(**neue)
+
+    _tabpfn_stub.TabPFNClassifier = _Stur
+    check("ein Paket ohne diesen Schalter bricht ab",
+          _wirft(lambda: rm.modell("tabpfn", "binaer"), ValueError))
+    _tabpfn_stub.TabPFNClassifier = _TabPFNNachbildung
+finally:
+    rm.TABPFN_GRENZEN_AUS = _grenzen_vorher
+    _sys.modules.pop("tabpfn", None)
+    _sys.modules.pop("tabpfn.constants", None)
+
+
+print("\n=== Durchlauf: Spitze im Grafikspeicher ===")
+# Die Zahl beantwortet, wie weit es bis zur Kante ist. Eine Laufzeit allein
+# sagt das nicht: Ein Lauf kann schnell sein und trotzdem einen Schritt vor
+# dem Speicherfehler stehen.
+
+
+def _torch_speicher(bytes_belegt, cuda=True):
+    stub = _types.ModuleType("torch")
+    stand = {"zurueckgesetzt": 0}
+    stub.cuda = _types.SimpleNamespace(
+        is_available=lambda: cuda,
+        max_memory_allocated=lambda: bytes_belegt,
+        reset_peak_memory_stats=lambda: stand.__setitem__(
+            "zurueckgesetzt", stand["zurueckgesetzt"] + 1),
+    )
+    return stub, stand
+
+
+_echt_torch = _sys.modules.get("torch")
+_stub, _stand = _torch_speicher(3 * 1024 ** 3)
+_sys.modules["torch"] = _stub
+try:
+    check("GiB werden aus Bytes gerechnet",
+          abs(rm.gpu_spitze_lesen("tabicl") - 3.0) < 1e-9,
+          str(rm.gpu_spitze_lesen("tabicl")))
+    check("rf misst nichts", rm.gpu_spitze_lesen("rf") == 0.0)
+    check("xgb misst nichts", rm.gpu_spitze_lesen("xgb") == 0.0)
+    rm.gpu_spitze_zuruecksetzen("tabicl")
+    check("Zaehler wird zurueckgesetzt", _stand["zurueckgesetzt"] == 1,
+          str(_stand))
+    rm.gpu_spitze_zuruecksetzen("rf")
+    check("fuer rf wird nichts zurueckgesetzt", _stand["zurueckgesetzt"] == 1,
+          str(_stand))
+    for m in ("tabpfn", "tabfm", "tabdpt", "tabicl"):
+        if rm.gpu_spitze_lesen(m) == 0.0:
+            check("Fundamentmodell " + m + " wird gemessen", False)
+            break
+    else:
+        check("alle vier Fundamentmodelle werden gemessen", True)
+
+    _stub_ohne, _ = _torch_speicher(3 * 1024 ** 3, cuda=False)
+    _sys.modules["torch"] = _stub_ohne
+    check("ohne CUDA keine Zahl", rm.gpu_spitze_lesen("tabicl") == 0.0)
+
+    # Wirft die Karte beim Auslesen, darf das den Lauf nicht kosten.
+    _kaputt = _types.ModuleType("torch")
+    _kaputt.cuda = _types.SimpleNamespace(
+        is_available=lambda: True,
+        max_memory_allocated=lambda: 1 / 0,
+        reset_peak_memory_stats=lambda: None,
+    )
+    _sys.modules["torch"] = _kaputt
+    check("Fehler beim Auslesen wird geschluckt",
+          rm.gpu_spitze_lesen("tabicl") == 0.0)
+    # Ist torch gar nicht geladen, darf nichts es nachladen: Sonst dauert
+    # ein rf-Lauf ohne Karte ploetzlich Sekunden laenger.
+    _sys.modules.pop("torch", None)
+    check("ohne geladenes torch keine Zahl",
+          rm.gpu_spitze_lesen("tabicl") == 0.0)
+    check("ohne geladenes torch wird torch nicht nachgeladen",
+          "torch" not in _sys.modules)
+finally:
+    _sys.modules.pop("torch", None)
+    if _echt_torch is not None:
+        _sys.modules["torch"] = _echt_torch
+
 print("\n=== Durchlauf: ganze Kette auf Minidaten ===")
 mini = WORK / "mdata" / "mini"
 mini.mkdir(parents=True, exist_ok=True)

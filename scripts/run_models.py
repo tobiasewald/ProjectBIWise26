@@ -39,6 +39,7 @@ laufenden Datensatz.
     python scripts/run_models.py --modelle tabpfn --laden
     python scripts/run_models.py --deckel 0 --modelle rf
     python scripts/run_models.py --deckel 20000 --modelle tabfm --only s5e1
+    python scripts/run_models.py --deckel 50000 --modelle tabicl --only s4e7
 """
 
 import argparse
@@ -103,6 +104,19 @@ MODELLE = ["rf", "xgb", "tabpfn", "tabfm", "tabdpt", "tabicl"]
 # (tabpfn-v3.5-20260909.safetensors) und der gemessene Stand damit zitierbar
 # ist. Umstellbar ueber --tabpfn-version.
 TABPFN_VERSION = "V3_5"
+
+# TabPFN weigert sich oberhalb seiner Vortrainingsgrenze zu rechnen:
+# _validate_num_samples_and_features wirft TabPFNValidationError, sobald mehr
+# Zeilen oder Spalten anliegen als im Pretraining vorkamen (bei v2 sind das
+# 10.000 Zeilen, bei v2.5 50.000; ab v3 steht die Zahl im Checkpoint). Das ist
+# eine Weigerung des Pakets, keine Grenze der Karte - mit
+# ignore_pretraining_limits=True rechnet es weiter.
+#
+# Nur fuer die Lastmessung (Abschnitt 13 im Notebook) gedacht. Ergebniszeilen
+# aus so einem Lauf stehen ausserhalb der Modellspezifikation und duerfen
+# nicht neben den anderen in der Rangtabelle landen; damit das sichtbar
+# bleibt, steht der Schalter in modell_version.
+TABPFN_GRENZEN_AUS = False
 
 # TabFM laedt seine Gewichte von Hugging Face. Das darf nicht pro Fold neu
 # passieren, deshalb einmal pro Aufgabenart hier merken.
@@ -424,7 +438,9 @@ def modell_version(name):
     """
     if name == "tabpfn":
         import tabpfn
-        return "tabpfn {} {}".format(getattr(tabpfn, "__version__", "?"), TABPFN_VERSION)
+        return "tabpfn {} {}{}".format(
+            getattr(tabpfn, "__version__", "?"), TABPFN_VERSION,
+            " grenzenaus" if TABPFN_GRENZEN_AUS else "")
     if name == "tabfm":
         # Buendel und Haeppchen aendern das Ergebnis nicht, wohl aber die
         # Zeit. Die Praezision aendert es doch - deshalb steht sie hier, und
@@ -502,6 +518,12 @@ def modell(name, aufgabe):
             geschaetzt.set_params(random_state=SEED)
         except (ValueError, AttributeError):
             pass
+        if TABPFN_GRENZEN_AUS:
+            # Hier bewusst ohne try: Wer die Grenze abschalten will, will
+            # wissen, wo die Karte aufhoert. Griffe der Schalter nicht, kaeme
+            # stattdessen die Weigerung des Pakets zurueck - und die saehe in
+            # der Leiter wie eine Speichergrenze aus.
+            geschaetzt.set_params(ignore_pretraining_limits=True)
         return geschaetzt
 
     if name == "tabfm":
@@ -817,6 +839,7 @@ def rechne(slug, name, variante, zeile, metrik_text):
         y = pd.Series(LabelEncoder().fit_transform(y), index=X.index)
 
     werte, sekunden_fit = [], 0.0
+    gpu_spitze_zuruecksetzen(name)
     for i_tr, i_te in folds_fuer(aufgabe, y):
         wert, sek = ein_fold(
             name, aufgabe, code,
@@ -825,6 +848,10 @@ def rechne(slug, name, variante, zeile, metrik_text):
         )
         werte.append(wert)
         sekunden_fit += sek
+
+    spitze = gpu_spitze_lesen(name)
+    if spitze:
+        hinweise.append("Grafikspeicher Spitze {:.2f} GiB".format(spitze))
 
     basis.update({
         "wert_mittel": round(float(np.mean(werte)), 6),
@@ -1038,6 +1065,48 @@ def _ist_speichermangel(exc):
             or "out of memory" in str(exc).lower())
 
 
+def _gpu_torch(name):
+    """torch, aber nur wenn dieses Modell ueberhaupt eine Karte benutzt.
+
+    sys.modules statt import: Bei einem Lauf mit rf und xgb ist torch nicht
+    geladen, und es hier zu importieren wuerde Sekunden kosten, ohne dass es
+    etwas zu messen gaebe.
+    """
+    if name not in ("tabpfn", "tabfm", "tabdpt", "tabicl"):
+        return None
+    torch = sys.modules.get("torch")
+    if torch is None or not torch.cuda.is_available():
+        return None
+    return torch
+
+
+def gpu_spitze_zuruecksetzen(name):
+    """Zaehler fuer den hoechsten Speicherstand auf null."""
+    torch = _gpu_torch(name)
+    if torch is not None:
+        torch.cuda.reset_peak_memory_stats()
+
+
+def gpu_spitze_lesen(name):
+    """Hoechster belegter Grafikspeicher in GiB, oder 0.
+
+    Die Zahl beantwortet die Frage, die eine Leiter ueber mehrere
+    Zeilenzahlen stellt: Wie weit ist es noch bis zur Kante? Eine Laufzeit
+    allein sagt das nicht - ein Lauf kann schnell sein und trotzdem einen
+    Schritt vor dem Speicherfehler stehen.
+
+    Gemessen wird max_memory_allocated, also was PyTorch tatsaechlich belegt
+    hat, nicht was es sich vom Treiber geholt und im Vorrat behalten hat.
+    """
+    torch = _gpu_torch(name)
+    if torch is None:
+        return 0.0
+    try:
+        return torch.cuda.max_memory_allocated() / 1024 ** 3
+    except Exception:
+        return 0.0
+
+
 def gpu_speicher_freigeben():
     """Belegten Grafikspeicher zurueckgeben.
 
@@ -1115,7 +1184,8 @@ def rechne_mit_rueckfall(slug, name, variante, zeile, metrik_text):
 
 
 def main():
-    global DATA_DIR, OUT_FILE, TABPFN_VERSION, TABFM_BATCH, _TABFM_BATCH_JETZT
+    global DATA_DIR, OUT_FILE, TABPFN_VERSION, TABPFN_GRENZEN_AUS
+    global TABFM_BATCH, _TABFM_BATCH_JETZT
     global TABFM_CHUNK, TABFM_DTYPE
     global TABDPT_ENSEMBLE, TABDPT_KONTEXT, TABDPT_HAEPPCHEN
     global _TABDPT_HAEPPCHEN_JETZT, TABDPT_COMPILE, TABDPT_FLASH
@@ -1137,6 +1207,9 @@ def main():
                         help="Datensatz nach der Rechnung wieder entfernen, spart Platte")
     parser.add_argument("--tabpfn-version", default=TABPFN_VERSION,
                         help="Gewichtsstand von TabPFN, z. B. V2 oder V3_5")
+    parser.add_argument("--tabpfn-ohne-grenzen", action="store_true",
+                        help="TabPFN auch oberhalb seiner Vortrainingsgrenze rechnen lassen;"
+                             " nur fuer die Lastmessung, steht in modell_version")
     parser.add_argument("--tabfm-batch", type=int, default=TABFM_BATCH,
                         help="Ensemble-Mitglieder je Durchgang bei TabFM; kleiner bei zu wenig Grafikspeicher")
     parser.add_argument("--tabfm-chunk", type=int, default=TABFM_CHUNK,
@@ -1165,6 +1238,7 @@ def main():
     variante = variante_name(args.deckel)
 
     TABPFN_VERSION = args.tabpfn_version
+    TABPFN_GRENZEN_AUS = args.tabpfn_ohne_grenzen
     TABFM_BATCH = args.tabfm_batch
     _TABFM_BATCH_JETZT = TABFM_BATCH
     TABFM_CHUNK = args.tabfm_chunk
