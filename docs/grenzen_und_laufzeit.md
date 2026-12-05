@@ -157,14 +157,28 @@ ablegt und die Arbeit erst bei der Vorhersage anfällt.
 | Modell | Summe | Median je Datensatz | schnellster | langsamster |
 |---|---|---|---|---|
 | XGBoost | 221 s | 3,8 s | 0,7 s | 37,6 s |
+| **TabICL 2.2.1** | **536 s** | **11,7 s** | 8,4 s | 101,2 s |
 | Random Forest | 661 s | 11,0 s | 2,4 s | 79,2 s |
 | TabPFN 3.5 | 2.543 s = 0,7 h | 62,1 s | 24,6 s | 475,4 s |
 | TabFM 1.0.0 | 20.535 s = **5,7 h** | 486 s | 405 s | 4.376 s |
 
 TabFM ist also etwa **23-mal** so teuer wie Wald und Boosting zusammen
-(20.535 s gegen 882 s).
+(20.535 s gegen 882 s) und **38-mal** so teuer wie TabICL.
 
-Zwei Dinge zum Lesen dieser Tabelle:
+TabICL fällt aus dem Muster: Es ist ein Fundamentmodell und trotzdem so
+schnell wie der Random Forest. Gemessen am 05.12.2026 auf einer **T4**, also
+auf der schwächsten Karte im Feld — TabPFN und TabFM liefen auf einer L4.
+Der Vergleich geht damit sogar zu TabICLs Ungunsten.
+
+Das ist der Punkt, an dem Laufzeit für die Arbeit interessant wird. Im
+Rangvergleich über dieselben 34 Datensätze liegt TabFM bei 1,79 und TabICL
+bei 2,74 — eine Differenz von 0,94 bei einer kritischen Differenz von 1,05.
+**Der Unterschied ist also nicht belegt**, während TabFM 38-mal so lange
+rechnet. Umgekehrt ist TabPFN (1,56) von TabICL belegbar verschieden
+(Differenz 1,18 > 1,05). Wer also einen Grund braucht, nicht das teuerste
+Modell zu nehmen, findet ihn hier.
+
+Drei Dinge zum Lesen dieser Tabelle:
 
 - Der TabFM-Wert umfasst **33** Datensätze, nicht 34. S5E3 war bereits am
   14.11. auf einer T4 durchgelaufen und wurde am 15.11. übersprungen, weil
@@ -172,7 +186,13 @@ Zwei Dinge zum Lesen dieser Tabelle:
   von einer anderen Karte und dürfen nicht mit den L4-Zeiten verrechnet
   werden.
 - Der langsamste Datensatz (4.376 s) ist S4E3. Der hat sieben Zielspalten, es
-  werden also 7 × 5 = 35 Modelle gerechnet statt 5.
+  werden also 7 × 5 = 35 Modelle gerechnet statt 5. Bei TabICL ist derselbe
+  Datensatz der langsamste (101,2 s), aus demselben Grund.
+- Wald und Boosting liefen unter `py3.13.18`, die drei Fundamentmodelle unter
+  `py3.13.16`. `scikit-learn` (1.6.1) und `xgboost` (3.4.1) sind in beiden
+  Laufzeiten die festgenagelten Versionen, die **Werte** sind also
+  vergleichbar; die **Zeiten** über diese Grenze hinweg nicht, und
+  `aggregate_ranks.py` warnt von sich aus davor.
 
 ---
 
