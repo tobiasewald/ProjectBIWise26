@@ -606,12 +606,15 @@ print("\n=== Durchlauf: Spitze im Grafikspeicher ===")
 # dem Speicherfehler stehen.
 
 
-def _torch_speicher(bytes_belegt, cuda=True):
+def _torch_speicher(bytes_belegt, cuda=True, karte="Tesla T4",
+                    karte_bytes=15 * 1024 ** 3):
     stub = _types.ModuleType("torch")
     stand = {"zurueckgesetzt": 0}
     stub.cuda = _types.SimpleNamespace(
         is_available=lambda: cuda,
         max_memory_allocated=lambda: bytes_belegt,
+        get_device_properties=lambda i: _types.SimpleNamespace(
+            name=karte, total_memory=karte_bytes),
         reset_peak_memory_stats=lambda: stand.__setitem__(
             "zurueckgesetzt", stand["zurueckgesetzt"] + 1),
     )
@@ -640,25 +643,43 @@ try:
     else:
         check("alle vier Fundamentmodelle werden gemessen", True)
 
+    # Ohne die Karte ist eine Spitze nicht zu lesen: 15,38 GiB sind auf einer
+    # T4 unmoeglich und auf einer L4 noch die Haelfte Luft.
+    check("Karte nennt Namen und Groesse",
+          rm.gpu_karte("tabicl") == "Tesla T4 15.00 GiB",
+          rm.gpu_karte("tabicl"))
+    check("rf fragt die Karte nicht", rm.gpu_karte("rf") == "")
+    _stub_l4, _ = _torch_speicher(16 * 1024 ** 3, karte="NVIDIA L4",
+                                  karte_bytes=22 * 1024 ** 3)
+    _sys.modules["torch"] = _stub_l4
+    check("eine andere Karte wird auch so genannt",
+          rm.gpu_karte("tabfm") == "NVIDIA L4 22.00 GiB", rm.gpu_karte("tabfm"))
+    _sys.modules["torch"] = _stub
+
     _stub_ohne, _ = _torch_speicher(3 * 1024 ** 3, cuda=False)
     _sys.modules["torch"] = _stub_ohne
     check("ohne CUDA keine Zahl", rm.gpu_spitze_lesen("tabicl") == 0.0)
+    check("ohne CUDA keine Karte", rm.gpu_karte("tabicl") == "")
 
     # Wirft die Karte beim Auslesen, darf das den Lauf nicht kosten.
     _kaputt = _types.ModuleType("torch")
     _kaputt.cuda = _types.SimpleNamespace(
         is_available=lambda: True,
         max_memory_allocated=lambda: 1 / 0,
+        get_device_properties=lambda i: 1 / 0,
         reset_peak_memory_stats=lambda: None,
     )
     _sys.modules["torch"] = _kaputt
     check("Fehler beim Auslesen wird geschluckt",
           rm.gpu_spitze_lesen("tabicl") == 0.0)
+    check("Fehler beim Kartennamen wird geschluckt",
+          rm.gpu_karte("tabicl") == "")
     # Ist torch gar nicht geladen, darf nichts es nachladen: Sonst dauert
     # ein rf-Lauf ohne Karte ploetzlich Sekunden laenger.
     _sys.modules.pop("torch", None)
     check("ohne geladenes torch keine Zahl",
           rm.gpu_spitze_lesen("tabicl") == 0.0)
+    check("ohne geladenes torch keine Karte", rm.gpu_karte("tabicl") == "")
     check("ohne geladenes torch wird torch nicht nachgeladen",
           "torch" not in _sys.modules)
 finally:

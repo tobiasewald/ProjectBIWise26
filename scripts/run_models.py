@@ -851,7 +851,9 @@ def rechne(slug, name, variante, zeile, metrik_text):
 
     spitze = gpu_spitze_lesen(name)
     if spitze:
-        hinweise.append("Grafikspeicher Spitze {:.2f} GiB".format(spitze))
+        karte = gpu_karte(name)
+        hinweise.append("Grafikspeicher Spitze {:.2f} GiB{}".format(
+            spitze, " auf " + karte if karte else ""))
 
     basis.update({
         "wert_mittel": round(float(np.mean(werte)), 6),
@@ -1085,6 +1087,27 @@ def gpu_spitze_zuruecksetzen(name):
     torch = _gpu_torch(name)
     if torch is not None:
         torch.cuda.reset_peak_memory_stats()
+
+
+def gpu_karte(name):
+    """Name und Groesse der Karte, oder "".
+
+    Ohne diese Angabe ist eine Spitze von 15,38 GiB nicht zu lesen: Auf einer
+    T4 (14,56 GiB nutzbar) waere das unmoeglich, auf einer L4 noch die Haelfte
+    Luft. Gemessen wurde die Leiter vom 06.12.2026 auf einer anderen Karte als
+    die Hauptauswertung, und das stand in keiner Zeile - genau der Fehler, der
+    bei TabFM schon einmal in eine Herleitung gerutscht ist.
+    """
+    torch = _gpu_torch(name)
+    if torch is None:
+        return ""
+    try:
+        eigenschaften = torch.cuda.get_device_properties(0)
+        return "{} {:.2f} GiB".format(
+            eigenschaften.name,
+            eigenschaften.total_memory / 1024 ** 3)
+    except Exception:
+        return ""
 
 
 def gpu_spitze_lesen(name):

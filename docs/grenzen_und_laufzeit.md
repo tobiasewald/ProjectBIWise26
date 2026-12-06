@@ -16,17 +16,22 @@ Stand: 02.12.2026. Gemessen am 15.11.2026 auf einer Colab-L4.
 **Keines der fünf Modelle verbietet große Tabellen.** Ein Lauf auf allen
 Zeilen scheitert nicht an einer Grenze, sondern an zwei anderen Dingen:
 
-1. **Bei den Fundamentmodellen müsste man eine Voreinstellung überschreiben.**
-   TabPFN bricht oberhalb seiner Grenze mit einem Fehler ab, den man nur mit
-   `ignore_pretraining_limits=True` wegschaltet; TabFM und TabDPT nehmen
-   voreingestellt *alle* Zeilen als Kontext und laufen damit in einen
-   Speicherfehler. In allen drei Fällen müsste man also etwas verstellen — und
-   genau das untersucht die Arbeit nicht. Verglichen werden ungetunte
-   Voreinstellungen.
-2. **Bei TabFM käme die Rechenzeit obendrauf.** Hochgerechnet rund 22 Stunden
-   je Datensatz, bei 34 Datensätzen etwa einen Monat. Eine Colab-Sitzung
-   bricht nach etwa 12 Stunden ab, ein einzelner Datensatz passt also nicht
-   einmal in eine Sitzung.
+1. **Bei TabFM und TabDPT müsste man eine Voreinstellung überschreiben.**
+   Beide nehmen voreingestellt *alle* Zeilen als Kontext und laufen damit in
+   einen Speicherfehler; abwenden ließe sich das nur, indem man den Kontext
+   kleiner stellt — und genau das untersucht die Arbeit nicht. Verglichen
+   werden ungetunte Voreinstellungen. **Bei TabPFN gilt das weniger weit als
+   zunächst angenommen:** Seine Vortrainingsgrenze liegt gemessen bei
+   mindestens 160.000 Zeilen, nicht bei 10.000, und bis dahin braucht es
+   `ignore_pretraining_limits` überhaupt nicht.
+2. **Die Rechenzeit ist die eigentliche Grenze, nicht der Speicher.** Bei
+   TabFM hochgerechnet rund 22 Stunden je Datensatz, bei 34 Datensätzen etwa
+   einen Monat; eine Colab-Sitzung bricht nach etwa 12 Stunden ab, ein
+   einzelner Datensatz passt also nicht einmal in eine Sitzung. Für TabICL
+   und TabPFN ist das jetzt gemessen statt hochgerechnet: Bei 200.000 Zeilen
+   — 1,7 % von S4E7 — brauchte TabPFN 43 Minuten für einen Datensatz und
+   hatte dabei noch Grafikspeicher frei (Abschnitt „Das Ergebnis vom
+   06.12.2026").
 
 Wald und Boosting haben beide Probleme nicht. Für sie ist der Lauf auf allen
 Zeilen vorgesehen und heißt im Projekt `--deckel 0`.
@@ -68,7 +73,7 @@ Woher `max_num_samples` kommt, hängt an der Version:
 |---|---|---|---|
 | TabPFN-2 | 10.000 | 500 | 10 |
 | TabPFN-2.5 | 50.000 | 2.000 | 10 |
-| **TabPFN-3.5** (unsere) | steht im Checkpoint | ebenso | ebenso |
+| **TabPFN-3.5** (unsere) | steht im Checkpoint, gemessen ≥ 160.000 | ebenso | ebenso |
 
 Ab Version 3 liest TabPFN diese Werte aus der Gewichtsdatei statt aus dem
 Paket. Im Quelltext steht das so:
@@ -78,17 +83,19 @@ Paket. Im Quelltext steht das so:
 
 `tabpfn/inference_config.py`, `InferenceConfig.get_default()`
 
-Den Wert für 3.5 haben wir nicht ausgelesen — dafür bräuchte man die
-Gewichtsdatei, und die liegt nur in Colab. Bekannt ist: **er ist mindestens
-10.000**, denn unsere Läufe mit 10.000 Zeilen gehen ohne
-`ignore_pretraining_limits` durch. Die oft zitierten „10.000 Zeilen von
-TabPFN" sind der Wert von TabPFN-**2** und binden uns nicht.
+Aus der Gewichtsdatei gelesen haben wir den Wert nicht, die liegt nur in
+Colab. Gemessen haben wir ihn: **Er ist mindestens 160.000** (Leiter vom
+06.12.2026, Abschnitt 13 des Notebooks, TabPFN 10.3.0 unter `V3_5`). Bei
+200.000 Zeilen und fünf Folds sieht `fit()` 160.000 Zeilen, und
+`_validate_num_samples_and_features` hat nicht widersprochen — ohne
+`ignore_pretraining_limits`.
 
-Auslesen lässt sich der Wert auch ohne die Datei zu öffnen: Die Leiter in
-Abschnitt 13 des Notebooks steigt, bis `TabPFNValidationError` kommt. Die
-Stufe darunter ist dann die Grenze, auf den Stufenschritt genau. Das ist
-zitierbar als Messung an unserem Checkpoint, nicht als Angabe aus der
-Dokumentation.
+Die oft zitierten „10.000 Zeilen von TabPFN" sind damit nicht nur der Wert
+von TabPFN-**2**, sondern für unseren Checkpoint um mehr als eine
+Größenordnung zu niedrig. Wer die Zahl in der Arbeit nennt, nennt sie als
+Messung an diesem Checkpoint, mit der Einschränkung, dass es eine untere
+Schranke ist: Wo die Grenze wirklich liegt, ist offen, weil die Leiter sie
+nicht erreicht hat.
 
 Zwei weitere Grenzen von TabPFN, die nichts mit der Tabellengröße zu tun
 haben, aber in der Arbeit erwähnt werden sollten:
@@ -374,16 +381,35 @@ dasselbe). Die Spitze im Grafikspeicher, die jede Ergebniszeile in `hinweis`
 nennt, bezieht sich auf diese Folge. Fünf Folds heißt außerdem: die Stufe
 wird fünfmal gerechnet.
 
-### Warum der Speicher mehr sagt als die Zeit
+### Was die Messung an dieser Erwartung widerlegt hat
 
-In der gemessenen Zeit stecken Laden, Vorverarbeitung und Fold-Aufteilung mit,
-und die wachsen linear. Sie drücken den Zeitfaktor nach unten und lassen
-quadratisches Wachstum linearer aussehen, als es ist — bei 10.000 Zeilen war
-dieser Anteil groß genug, dass TabICL zwischen 2.190 und 10.000 Zeilen nur den
-Faktor 1,48 brauchte statt 4,57. Die Spitze im Grafikspeicher hat diesen
-Anteil nicht: Sie ist die Größe der Aufmerksamkeitsmatrix und nichts sonst.
-Deshalb steht sie in der Auswertung neben der Zeit, und deshalb ist sie die
-Zahl, an der sich quadratisches Wachstum zeigt.
+Vor dem Lauf stand hier, die Spitze im Grafikspeicher sei die Zahl, an der
+sich quadratisches Wachstum zeige: Sie sei die Größe der
+Aufmerksamkeitsmatrix und nichts sonst, während in der Zeit auch Laden und
+Vorverarbeitung stecken und den Faktor nach unten drücken.
+
+**Das war falsch, und zwar in der entscheidenden Hälfte.** Über vier Stufen
+von 25.000 auf 200.000 Zeilen wächst der Speicher *sublinear* — bei TabICL
+mit `n^0,59`, bei TabPFN mit `n^0,71`. Achtmal so viele Zeilen kosten nur
+3,5-mal (TabICL) beziehungsweise 4,2-mal (TabPFN) so viel Speicher. Von
+quadratisch ist das so weit entfernt wie möglich.
+
+Der Grund: Beide Modelle stückeln. Sie halten nie die ganze
+Aufmerksamkeitsmatrix im Speicher, sondern zahlen die quadratische Rechnung
+in *Durchgängen* ab. Was wächst, ist deshalb die Zeit, nicht der Platz —
+TabICL mit `n^1,26`, TabPFN mit `n^1,55`, und bei der jeweils obersten
+Verdopplung schon mit `n^1,67` beziehungsweise `n^1,83`. Der Exponent steigt
+also mit der Zeilenzahl: Je größer die Tabelle, desto näher am quadratischen
+Verhalten.
+
+Für **TabFM** gilt die alte Überlegung weiter, und das ist kein Widerspruch:
+Dort ist ein Fold *eine* Folge, die Testzeilen werden nicht gestückelt (siehe
+oben), und genau deshalb lief TabFM auf einer T4 bei 10.000 Zeilen in den
+Speicherfehler, während TabICL und TabPFN dort zwanzigmal mehr Zeilen
+verkraften. Die Lehre ist also nicht „Speicher wächst nicht quadratisch",
+sondern: **Ob der Speicher oder die Zeit zur Grenze wird, entscheidet die
+Implementierung, nicht die Architektur.** Das lässt sich nicht herleiten, nur
+messen.
 
 ### Was beim ersten Versuch schiefging
 
@@ -410,12 +436,128 @@ schweigt nur lauter. Dieselbe Sorte Fehler wie der vergessene
 `pip install tabdpt`, der 34 Fehlerzeilen und eine halbe Stunde Download
 gekostet hat.
 
-### Was dabei herauskommt, steht noch nicht hier
+### Das Ergebnis vom 06.12.2026
 
-Die Leiter ist gebaut, trocken geprüft und einmal am echten Fehlerfall
-nachgestellt, aber noch nicht erfolgreich gelaufen. Die Zahlen trägt der
-nächste Colab-Lauf nach. Bis dahin gilt für die Arbeit weiter, was unten
-steht.
+Gerechnet auf S4E7, fünf Folds je Stufe, TabICL 2.2.1 und TabPFN 10.3.0
+(`V3_5`).
+
+| Zeilen | TabICL Zeit | ×  | TabICL GiB | TabPFN Zeit | × | TabPFN GiB |
+|---|---|---|---|---|---|---|
+| 25.000 | 50 s | | 4,42 | 106 s | | 2,60 |
+| 50.000 | 85 s | 1,69 | 8,71 | 242 s | 2,29 | 4,37 |
+| 100.000 | 216 s | 2,53 | 12,64 | 733 s | 3,03 | 7,91 |
+| 200.000 | 685 s | 3,18 | 15,38 | 2.602 s | 3,55 | 11,01 |
+
+**Keine der beiden Decken wurde erreicht.** Weder ein `OutOfMemoryError` noch
+ein `TabPFNValidationError` — alle acht Stufen haben gerechnet. Damit steht
+zweierlei fest, und beides ist mehr, als die Dokumentation hergibt:
+
+- **TabPFNs Vortrainingsgrenze liegt bei mindestens 160.000 Zeilen.** Bei
+  fünf Folds sieht `fit()` 80 % der Stufe, bei 200.000 also 160.000 Zeilen,
+  und `_validate_num_samples_and_features` hat nicht widersprochen. Die oft
+  zitierten „10.000 Zeilen von TabPFN" sind damit für unseren Checkpoint um
+  mehr als eine Größenordnung zu niedrig. Der Schalter
+  `--tabpfn-ohne-grenzen` war nie nötig.
+- **Die Grenze ist die Zeit, nicht die Karte.** Bei 200.000 Zeilen brauchte
+  TabPFN 43 Minuten für einen Datensatz und hatte noch Speicher frei.
+
+Die Hochrechnung auf S4E7 ganz (11.504.798 Zeilen, also 58-mal die oberste
+Stufe) mit dem lokalen Exponenten `n^1,83`: in der Größenordnung von
+**10.000 Stunden** für TabPFN. Das ist keine Frage der Karte mehr.
+
+### Die Karte stand in keiner Zeile — Lücke, inzwischen geschlossen
+
+TabICL belegte bei 200.000 Zeilen 15,38 GiB. Die T4 aus der Hauptauswertung
+hat laut ihrer eigenen Fehlermeldung 14,56 GiB — auf ihr ist dieser Wert
+unmöglich. Die Leiter lief also auf einer **anderen, größeren Karte** als die
+Zahlen, mit denen sie verglichen werden soll, und in keiner Ergebniszeile
+stand welche: `umgebung` hält Ort, Python-, scikit-learn- und
+XGBoost-Version, aber nicht die GPU.
+
+Für die Metrikwerte ist das gleichgültig, die sind bei festem Startwert
+kartenunabhängig. Für jede Zeit- und jede Speicherangabe ist es das nicht,
+und es ist dieselbe Falle, in die die TabFM-Herleitung schon einmal
+getappt ist. Seit dem 07.12.2026 schreibt jede Zeile die Karte neben die
+Spitze: `Grafikspeicher Spitze 15.38 GiB auf NVIDIA L4 22.16 GiB`. Für die
+acht Leiterzeilen vom 06.12. muss die Karte aus dem Zellenprotokoll
+nachgetragen werden, bevor eine davon in die Arbeit kommt.
+
+### Breite kostet weniger als befürchtet
+
+Der Vorbehalt oben — S4E7 hat nur 10 Merkmale, die gefundene Zeilenzahl sei
+die günstigste — ist durch 13c geprüft und fällt kleiner aus als erwartet.
+Dieselbe Stufe von 100.000 Zeilen auf S5E12 mit 24 Merkmalen, also 2,4-mal so
+breit:
+
+| | Zeit | Speicher |
+|---|---|---|
+| TabICL | 216 → 255 s (×1,18) | 12,64 → 15,39 GiB (×1,22) |
+| TabPFN | 733 → 778 s (×1,06) | 7,91 → 8,52 GiB (×1,08) |
+
+2,4-mal so viele Spalten kosten also 6 bis 22 Prozent. Die Zeilenzahl ist
+bei diesen beiden Modellen die Größe, auf die es ankommt — anders als die
+Spaltenzahl, für die TabPFN mit 500 beziehungsweise 2.000 Merkmalen ohnehin
+weit über unseren Datensätzen liegt. Der Vorbehalt bleibt bestehen, aber als
+kleiner Posten, nicht als Einschränkung der ganzen Zahl.
+
+### Was die Leiter nebenbei über die Deckelung sagt
+
+Die interessanteste Zahl war nicht gesucht. Alle Stufen rechnen dieselbe
+Metrik auf demselben Datensatz, die AUC-Werte sind also direkt vergleichbar —
+bei TabICL sogar über die 10.000er-Zeile hinweg, weil dort dieselbe
+Paketversion 2.2.1 lief.
+
+| Zeilen | TabICL AUC | Streuung der Folds | TabPFN AUC | Streuung |
+|---|---|---|---|---|
+| 10.000 | 0,8524 | 0,0049 | 0,8694 ¹ | 0,0103 |
+| 25.000 | 0,8566 | 0,0058 | 0,8709 | 0,0037 |
+| 50.000 | **0,8616** | 0,0036 | 0,8761 | 0,0039 |
+| 100.000 | 0,8609 | 0,0026 | **0,8765** | 0,0010 |
+| 200.000 | 0,8586 | 0,0028 | 0,8758 | 0,0010 |
+
+¹ TabPFN 10.0.0, alle anderen TabPFN-Zeilen 10.3.0 — dieser eine Punkt ist
+nicht versionsrein.
+
+**Zwanzigmal mehr Zeilen bringen TabICL +0,006 AUC** (10.000 → 50.000, danach
+nichts mehr). Zum Vergleich: Der Abstand zu Random Forest (0,8419) und
+XGBoost (0,8433) auf demselben Datensatz bei 10.000 Zeilen beträgt 0,009 bis
+0,010. Der gesamte Gewinn aus zwanzigfacher Datenmenge ist also kleiner als
+der Vorsprung, den TabICL bei 10.000 Zeilen schon hat.
+
+Der Rückgang nach dem Höchstwert (TabICL −0,0029 von 50.000 auf 200.000) liegt
+innerhalb der Fold-Streuung und ist **kein belegter Abfall**; belegt ist nur
+das Plateau. Der Anstieg von 10.000 auf 50.000 ist dagegen etwa dreimal so
+groß wie die zugehörige Streuung und damit reell.
+
+Deutlich wird noch etwas anderes: **Die Streuung über die Folds schrumpft mit
+der Zeilenzahl**, bei TabPFN von 0,0103 auf 0,0010. Die Deckelung kostet also
+kaum Leistung, aber sie macht jede einzelne Messung ungenauer — und das ist
+für eine Arbeit, die Modelle über Ränge vergleicht, der wichtigere Posten:
+Bei 10.000 Zeilen hat TabPFN auf diesem Datensatz eine Fold-Spanne von 0,025,
+und Unterschiede dieser Größe entscheiden über Rangplätze.
+
+Alles hiervon gilt für **einen** Datensatz. S4E7 ist eine Versicherungs-
+Zielgruppenaufgabe, bei der die AUC früh sättigt; dass andere Datensätze
+anders reagieren, ist damit nicht ausgeschlossen, nur nicht geprüft.
+
+### Was noch offen ist
+
+- **Die Stufe 400.000 fehlt.** Für keines der beiden Modelle steht eine Zeile
+  da, auch keine Fehlerzeile. Das Zeitbudget war es nicht (TabICL brauchte
+  bei 200.000 nur 11 Minuten von 45). Was die Zelle dort ausgegeben hat,
+  steht nur im Colab-Protokoll.
+- **Die Karte der acht Leiterzeilen** ist nachzutragen, siehe oben.
+- **Die S5E12-Zeile von TabPFN trägt `grenzenaus`**, obwohl die Grenze nie
+  erreicht wurde — 13c gibt den Schalter unbesehen mit. Der Lauf war damit
+  sachlich in Ordnung, die Markierung aber irreführend. Wer die Zeile zitiert,
+  rechnet sie besser ohne den Schalter nach (etwa 13 Minuten).
+- **TabPFN 10.0.0 gegen 10.3.0.** Die 34 Zeilen der Hauptauswertung sind
+  einheitlich 10.0.0, die Leiter lief unter 10.3.0. Ob die beiden Versionen
+  denselben Wert liefern, ist mit einer Stufe `--deckel 10000` auf S4E7 in
+  90 Sekunden zu prüfen: Kommt wieder 0,869368 heraus, sind sie
+  austauschbar. Bis dahin sollte `tabpfn` in der Installationszelle
+  festgenagelt werden, so wie scikit-learn und XGBoost es sind — sonst mischt
+  schon ein einzelner nachgerechneter Datensatz zwei Versionen.
 
 ## Was daraus für die Arbeit folgt
 
