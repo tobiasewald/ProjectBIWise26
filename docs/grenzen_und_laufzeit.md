@@ -448,6 +448,9 @@ Gerechnet auf S4E7, fünf Folds je Stufe, TabICL 2.2.1 und TabPFN 10.3.0
 | 100.000 | 216 s | 2,53 | 12,64 | 733 s | 3,03 | 7,91 |
 | 200.000 | 685 s | 3,18 | 15,38 | 2.602 s | 3,55 | 11,01 |
 
+Die Stufe **400.000** fehlt in der Tabelle, weil sie von Hand beendet wurde —
+nicht, weil sie gescheitert ist. Dazu unten der eigene Abschnitt.
+
 **Keine der beiden Decken wurde erreicht.** Weder ein `OutOfMemoryError` noch
 ein `TabPFNValidationError` — alle acht Stufen haben gerechnet. Damit steht
 zweierlei fest, und beides ist mehr, als die Dokumentation hergibt:
@@ -465,22 +468,40 @@ Die Hochrechnung auf S4E7 ganz (11.504.798 Zeilen, also 58-mal die oberste
 Stufe) mit dem lokalen Exponenten `n^1,83`: in der Größenordnung von
 **10.000 Stunden** für TabPFN. Das ist keine Frage der Karte mehr.
 
-### Die Karte stand in keiner Zeile — Lücke, inzwischen geschlossen
+### Gerechnet wurde auf einer L4 — und das ändert mehr als die Zahlen
 
-TabICL belegte bei 200.000 Zeilen 15,38 GiB. Die T4 aus der Hauptauswertung
-hat laut ihrer eigenen Fehlermeldung 14,56 GiB — auf ihr ist dieser Wert
-unmöglich. Die Leiter lief also auf einer **anderen, größeren Karte** als die
-Zahlen, mit denen sie verglichen werden soll, und in keiner Ergebniszeile
-stand welche: `umgebung` hält Ort, Python-, scikit-learn- und
-XGBoost-Version, aber nicht die GPU.
+Aus dem Zellenprotokoll, jede Stufe gleich:
+
+```
+GPU: NVIDIA L4 | Rechenfaehigkeit 8.9 | 22.0 GiB
+```
+
+Das ist **nicht** die Karte der Hauptauswertung. Dort lief eine T4 mit 14,56
+GiB, belegt durch deren eigene Fehlermeldung in der TabFM-Zeile von S4E7.
+TabICLs 15,38 GiB bei 200.000 Zeilen wären auf ihr unmöglich gewesen. Die acht
+Leiterzeilen gehören also zu einer anderen Karte als die 10.000er-Zeilen, mit
+denen sie verglichen werden — und in keiner Ergebniszeile stand welche:
+`umgebung` hält Ort, Python-, scikit-learn- und XGBoost-Version, aber nicht
+die GPU.
 
 Für die Metrikwerte ist das gleichgültig, die sind bei festem Startwert
-kartenunabhängig. Für jede Zeit- und jede Speicherangabe ist es das nicht,
-und es ist dieselbe Falle, in die die TabFM-Herleitung schon einmal
-getappt ist. Seit dem 07.12.2026 schreibt jede Zeile die Karte neben die
-Spitze: `Grafikspeicher Spitze 15.38 GiB auf NVIDIA L4 22.16 GiB`. Für die
-acht Leiterzeilen vom 06.12. muss die Karte aus dem Zellenprotokoll
-nachgetragen werden, bevor eine davon in die Arbeit kommt.
+kartenunabhängig; die AUC-Reihe weiter unten bleibt also gültig. Für jede
+Zeit- und jede Speicherangabe ist es das nicht, und es ist dieselbe Falle, in
+die die TabFM-Herleitung schon einmal getappt ist. Seit dem 07.12.2026 steht
+die Karte neben der Spitze: `Grafikspeicher Spitze 15.38 GiB auf NVIDIA L4
+22.03 GiB`. Für die acht Zeilen vom 06.12. ist sie aus dem Protokoll
+nachgetragen: **NVIDIA L4, 22,0 GiB, Rechenfähigkeit 8.9.**
+
+**Die Folge reicht weiter als die Lastmessung.** Eine L4 hat
+Rechenfähigkeit 8.9, und damit ist die Bedingung erfüllt, an der TabDPT
+bisher gescheitert ist: FlashAttention braucht `sm80` oder mehr, die T4 hat
+7.5. Abschnitt 8 des Notebooks ist auf dieser Laufzeit also lauffähig. Dass
+TabICL anstelle von TabDPT in die Arbeit kommt, war eine Entscheidung *unter
+der Annahme*, dass keine L4 zu bekommen ist — diese Annahme gilt nicht mehr
+und die Entscheidung ist neu zu treffen. Begründung und Abwägung stehen in
+`README.md` unter „TabICL wäre der Ausweg". Nicht übersehen: Colab teilt eine
+L4 nicht zu, es *vergibt* sie, und wer darauf baut, baut auf eine Zuteilung,
+die beim nächsten Start ausbleiben kann.
 
 ### Breite kostet weniger als befürchtet
 
@@ -540,13 +561,57 @@ Alles hiervon gilt für **einen** Datensatz. S4E7 ist eine Versicherungs-
 Zielgruppenaufgabe, bei der die AUC früh sättigt; dass andere Datensätze
 anders reagieren, ist damit nicht ausgeschlossen, nur nicht geprüft.
 
+### Die Stufe 400.000: abgebrochen, nicht gescheitert
+
+Bei 400.000 Zeilen schrieb PyTorch für beide Modelle Zeilen dieser Art:
+
+```
+[W1206 19:18:41] CUDACachingAllocator.cpp:3934] memory allocation failed with
+OOM on device 0 while trying to allocate 1639972864 bytes
+(free: 116523008, total: 23659151360)
+```
+
+Das sieht wie das Ende aus, ist aber eine **Warnung** — `[W]`, nicht `[E]`.
+Der Speicherverwalter von PyTorch hat einen Block von 1,53 GiB nicht
+bekommen, räumt daraufhin seinen Vorrat leer und versucht es erneut. Erst
+wenn auch das nicht reicht, wirft er einen `torch.OutOfMemoryError`, und der
+erscheint als Python-Fehler und als Fehlerzeile in der Ergebnisdatei. Beides
+ist nicht passiert.
+
+Dass der Lauf weiterlief, ist belegbar: Der `KeyboardInterrupt` kam aus
+`for zeile in lauf.stdout`, also aus dem Lesen von einem **lebenden**
+Kindprozess. Wäre der gestorben, hätte die Schleife von selbst geendet.
+TabICL rechnete bei der Unterbrechung schon 18 Minuten (19:18:41 bis
+19:36:45), bei erwarteten rund 36.
+
+Was die Stufe trotzdem hergibt, und das ist nicht wenig: **Bei 400.000 Zeilen
+waren von 22,03 GiB nur noch 116 MB frei**, und der Verwalter lief fünfmal in
+zwei Sekunden in dieselbe Wand. Die Decke für TabICL auf einer L4 liegt damit
+eingeklemmt zwischen 200.000 Zeilen (15,38 GiB Spitze, reichlich Luft) und
+400.000 (am Anschlag). Ob 400.000 durchgelaufen wäre, ist offen — aber selbst
+wenn, wäre die Zeit dieser Stufe keine brauchbare Messung mehr, weil der
+Verwalter seinen Vorrat laufend neu aufbauen muss.
+
+Zwei Beobachtungen am Rand, beide ohne Erklärung:
+
+- Beide Modelle wollten **genau dieselben** 1.639.972.864 Bytes. Bei zwei
+  verschiedenen Architekturen ist das auffällig und einen Blick wert, bevor
+  man die Zahl deutet.
+- **TabICLs eigener Rückfall auf kleinere Bündel hat nicht gegriffen.** Er
+  hängt an einer abgefangenen Ausnahme, und die kam nie — der Verwalter hat
+  den Engpass vorher aufgelöst. Der Rückfall schützt also vor dem harten
+  Speicherfehler, nicht vor dem Verwalter-Gedränge davor.
+
+Die Leiterzelle warnt jetzt beim ersten Auftreten ausdrücklich, dass diese
+Zeilen kein Abbruch sind und man nicht unterbrechen soll.
+
 ### Was noch offen ist
 
-- **Die Stufe 400.000 fehlt.** Für keines der beiden Modelle steht eine Zeile
-  da, auch keine Fehlerzeile. Das Zeitbudget war es nicht (TabICL brauchte
-  bei 200.000 nur 11 Minuten von 45). Was die Zelle dort ausgegeben hat,
-  steht nur im Colab-Protokoll.
-- **Die Karte der acht Leiterzeilen** ist nachzutragen, siehe oben.
+- **Die Stufe 400.000 ist nachzufahren**, diesmal ohne Unterbrechung — für
+  **TabICL**, wo rund 36 Minuten zu erwarten sind. Für TabPFN nicht: Schon
+  200.000 kosteten dort 43 Minuten, 400.000 lägen bei zweieinhalb Stunden und
+  über dem Zeitbudget. Bei TabPFN ist 200.000 das praktische Ende, und das
+  ist gemessen.
 - **Die S5E12-Zeile von TabPFN trägt `grenzenaus`**, obwohl die Grenze nie
   erreicht wurde — 13c gibt den Schalter unbesehen mit. Der Lauf war damit
   sachlich in Ordnung, die Markierung aber irreführend. Wer die Zeile zitiert,

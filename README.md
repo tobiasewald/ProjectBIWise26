@@ -716,6 +716,17 @@ Hardware — ist in Colab keine Karte mit Rechenfähigkeit 8.0 zu bekommen,
 TabICL. Im Notebook sind es Abschnitt 8 (TabDPT) und Abschnitt 12 (TabICL),
 und der benutzte steht in jeder Ergebniszeile.
 
+> **Nachtrag 06.12.2026: Die Voraussetzung hat sich geändert.** In der
+> Lastmessung (Abschnitt 13) meldete jede Stufe
+> `GPU: NVIDIA L4 | Rechenfaehigkeit 8.9 | 22.0 GiB`. Eine L4 erfüllt also
+> die Bedingung, an der TabDPT bisher scheiterte, und Abschnitt 8 ist auf so
+> einer Laufzeit lauffähig. Die Entscheidung für TabICL war unter der Annahme
+> getroffen, dass keine L4 zu bekommen ist — sie ist damit **neu zu treffen**,
+> mit den inhaltlichen Argumenten aus der Tabelle oben statt mit der
+> Hardware. Zu bedenken: Colab *vergibt* eine L4, es garantiert sie nicht;
+> ein TabDPT-Lauf über 33 Datensätze braucht sie über Stunden, und bleibt die
+> Zuteilung beim nächsten Start aus, steht man ohne das dritte Modell da.
+
 Was TabICL **nicht** braucht, und TabDPT schon: eine Hülle.
 `TabICLClassifier` und `TabICLRegressor` sind richtige sklearn-Schätzer
 (`validate_data`, `LabelEncoder`, `classes_`, `predict_proba`) und passen
