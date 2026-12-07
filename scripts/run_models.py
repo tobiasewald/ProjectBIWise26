@@ -1343,7 +1343,12 @@ def main():
         DATA_DIR = Path(args.daten)
     if args.ausgabe:
         OUT_FILE = Path(args.ausgabe)
-        if OUT_FILE.is_dir():
+        # Ordner oder Datei? Ein vorhandener Ordner ist eindeutig. Ein Pfad,
+        # den es noch nicht gibt, ist genau dann als Ordner gemeint, wenn er
+        # nicht auf .csv endet - sonst entstuende beim ersten Lauf in einen
+        # neuen Ergebnisordner eine *Datei* mit dem Ordnernamen, und der
+        # naechste Lauf dorthin faende die bisherigen Zeilen nicht wieder.
+        if OUT_FILE.is_dir() or OUT_FILE.suffix.lower() != ".csv":
             OUT_FILE = OUT_FILE / "model_results.csv"
 
     overview = read_overview()

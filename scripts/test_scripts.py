@@ -1250,6 +1250,19 @@ try:
     check("Ordner wird zur Datei darin",
           rm.OUT_FILE == ausgabe_dir / "model_results.csv", str(rm.OUT_FILE))
 
+    # Ein Ordner, den es noch nicht gibt - der Fall beim ersten Lauf in einen
+    # frischen Ergebnisordner. Ohne die Suffixpruefung entstuende hier eine
+    # Datei mit dem Ordnernamen.
+    neuer_ordner = WORK / "noch_nicht_da"
+    sys.argv = ["run_models.py", "--only", "gibtesnicht",
+                "--ausgabe", str(neuer_ordner)]
+    try:
+        rm.main()
+    except SystemExit:
+        pass
+    check("neuer Ordner als --ausgabe wird zum Ordner",
+          rm.OUT_FILE == neuer_ordner / "model_results.csv", str(rm.OUT_FILE))
+
     datei = WORK / "woanders.csv"
     sys.argv = ["run_models.py", "--only", "gibtesnicht", "--ausgabe", str(datei)]
     try:
