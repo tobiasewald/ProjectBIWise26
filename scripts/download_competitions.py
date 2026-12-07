@@ -29,6 +29,15 @@ LOG_FILE = ROOT / "logs" / "download_log.csv"
 API = "https://www.kaggle.com/api/v1/competitions/data/download-all/"
 PLACEHOLDER = "KGAT_HIER_DEIN_TOKEN_EINFUEGEN"
 
+# Kaggle beantwortet Anfragen mit dem voreingestellten User-Agent von
+# requests ("python-requests/2.x") seit Anfang Dezember 2026 mit 404 und
+# leerem Rumpf - auf jeder Route, mit und ohne Token, auch auf oeffentlichen
+# wie datasets/list. Mit jedem anderen User-Agent kommt die richtige
+# Antwort, ein leerer genuegt sogar. Das sieht wie "gibt es nicht" aus und
+# ist in Wahrheit eine Abwehr gegen Skripte. Der Name hier ist deshalb
+# bewusst sachlich und nennt niemanden persoenlich.
+USER_AGENT = "kaggle-playground-skripte/1.0"
+
 # Reihenfolge der Tokenquellen. Path.home() loest sich bei jedem Nutzer auf
 # seinen eigenen Ordner auf, da steht nichts fest verdrahtet.
 PROJECT_TOKEN_FILE = ROOT / "access_token"
@@ -63,7 +72,8 @@ def read_token():
             "(nur das Token hineinschreiben, es beginnt mit 'KGAT_')"
         )
     print("Token aus: " + source)
-    return {"Authorization": "Bearer " + token}
+    return {"Authorization": "Bearer " + token,
+            "User-Agent": USER_AGENT}
 
 
 def read_slugs():
@@ -89,12 +99,16 @@ def download(slug, headers):
         # Die Wettbewerbsregeln muessen einmalig im Browser akzeptiert werden.
         return "regeln_fehlen", 0.0, 0.0
     if response.status_code == 404:
-        # Nicht "gibt es nicht": Ohne Token antwortet dieser Endpunkt mit 401,
-        # ein 404 heisst also angemeldet, aber fuer diesen Wettbewerb keine
-        # Datenfreigabe. Die Slugs kommen aus der Uebersichtstabelle, ein
-        # Tippfehler ist damit ausgeschlossen. Uebrig bleibt die fehlende
-        # Regelzustimmung - Kaggle beantwortet die nicht einheitlich, bei
-        # manchen Wettbewerben mit 403, bei anderen mit 404.
+        # Zwei Ursachen sehen hier gleich aus. Die haeufigere zuerst:
+        # Fehlt der User-Agent, antwortet Kaggle auf allem mit 404 und
+        # leerem Rumpf (siehe USER_AGENT oben). Ein 404 MIT Rumpf kommt
+        # dagegen von Kaggle selbst und heisst: angemeldet, aber fuer
+        # diesen Wettbewerb keine Datenfreigabe - in der Praxis die
+        # fehlende Regelzustimmung, die Kaggle mal mit 403 und mal mit
+        # 404 beantwortet. Die Slugs kommen aus der Uebersichtstabelle,
+        # ein Tippfehler ist ausgeschlossen.
+        if not response.content:
+            return "abgewiesen", 0.0, 0.0
         return "keine_freigabe", 0.0, 0.0
     if response.status_code != 200:
         return "http_" + str(response.status_code), 0.0, 0.0
@@ -189,6 +203,14 @@ def main():
     for status in sorted(counts):
         print("  {:<16} {:>3}".format(status, counts[status]))
     print("  Log: " + str(LOG_FILE))
+
+    if counts.get("abgewiesen"):
+        print(
+            "\n  Kaggle hat {} Anfragen ohne Begruendung abgewiesen "
+            "(404, leerer Rumpf).\n"
+            "  Das ist kein Rechteproblem. Pruefen mit:\n"
+            "  python scripts/kaggle_diagnose.py --nur-kontrolle".format(
+                counts["abgewiesen"]))
 
     ohne_freigabe = (counts.get("regeln_fehlen", 0)
                      + counts.get("keine_freigabe", 0))

@@ -1,6 +1,6 @@
 # Kaggle Playground – Datenbeschaffung
 
-Fünf Skripte für Forschungsfrage 1:
+Sechs Skripte für Forschungsfrage 1:
 
 1. **[`scripts/download_competitions.py`](scripts/download_competitions.py)** —
    lädt die Datensätze aller Playground-Wettbewerbe über die Kaggle-API und
@@ -18,6 +18,9 @@ Fünf Skripte für Forschungsfrage 1:
 5. **[`scripts/aggregate_ranks.py`](scripts/aggregate_ranks.py)** —
    fasst die Ergebnisse über alle Datensätze zu mittleren Rängen zusammen und
    prüft die Unterschiede statistisch.
+6. **[`scripts/kaggle_diagnose.py`](scripts/kaggle_diagnose.py)** —
+   fragt bei einem gescheiterten Download nach, woran es lag: an der Abwehr
+   gegen Skripte, am Token oder an der Regelzustimmung.
 
 ## Setup
 
@@ -92,27 +95,56 @@ in deutschem Excel direkt richtig. Über `slug` lässt sich die Datei mit der
 | Spalte | Bedeutung |
 |---|---|
 | `slug` | Wettbewerbskennung, Schlüssel für den Join |
-| `status` | `ok`, `uebersprungen`, `regeln_fehlen`, `keine_freigabe`, `http_<code>`, `fehler` |
+| `status` | `ok`, `uebersprungen`, `regeln_fehlen`, `keine_freigabe`, `abgewiesen`, `http_<code>`, `fehler` |
 | `sekunden` | **Downloadzeit** |
 | `megabytes` | Größe des Archivs |
 | `zeitpunkt` | wann der Versuch lief |
 
-`regeln_fehlen` und `keine_freigabe` heißen beide dasselbe: Kaggle gibt
-die Daten für dieses Konto nicht frei, weil die Wettbewerbsregeln nicht
-(mehr) bestätigt sind. Der Unterschied liegt nur im Statuscode — manche
-Wettbewerbe antworten mit `403`, andere mit `404`. Dass ein `404` hier
-nicht „gibt es nicht“ bedeutet, lässt sich prüfen: **ohne** Token
-antwortet derselbe Endpunkt mit `401`. Wer ein `404` bekommt, war also
-angemeldet. Die Links zum Bestätigen:
+### Wenn Kaggle mit `404` antwortet
+
+Zwei verschiedene Ursachen sehen gleich aus, und die häufigere hat mit
+Rechten nichts zu tun.
+
+**`abgewiesen` — der User-Agent.** Kaggle beantwortet Anfragen mit dem
+voreingestellten User-Agent von `requests` (`python-requests/2.x`) seit
+Anfang Dezember 2026 mit `404` und **leerem Rumpf** — auf jeder Route, mit
+und ohne Token, selbst auf öffentlichen wie `datasets/list`. Mit jedem
+anderen User-Agent kommt die richtige Antwort; ein leerer genügt sogar.
+Das sieht aus wie „gibt es nicht" und ist eine Abwehr gegen Skripte.
+`read_token()` setzt den User-Agent deshalb seit dem 07.12.2026 mit.
+
+Der Vergleich, der das in zehn Sekunden zeigt:
+
+```bash
+python scripts/kaggle_diagnose.py --nur-kontrolle
+```
+
+Zweimal dieselbe öffentliche Liste, einmal mit unserem User-Agent und
+einmal mit dem von `requests`. Kommt auf den einen `200` und auf den
+anderen `404`, ist die Sache klar — ganz ohne Token.
+
+**`regeln_fehlen` und `keine_freigabe` — die Regeln.** Beide heißen
+dasselbe: Kaggle gibt die Daten für dieses Konto nicht frei, weil die
+Wettbewerbsregeln nicht bestätigt sind. Der Unterschied liegt nur im
+Statuscode; manche Wettbewerbe antworten mit `403`, andere mit `404` —
+dann aber **mit** Rumpf. Die Links zum Bestätigen:
 
 ```bash
 python scripts/download_competitions.py --rules-urls --only s5e3 s5e7
 ```
 
-`run_models.py` stellt diesen Link seit dem 07.12.2026 selbst hinter die
-Fehlermeldung. Wichtig dabei: Ein fehlgeschlagener Download überspringt
-den Datensatz **ohne jede Zeile** in der Ergebnisdatei, auch ohne
-Fehlerzeile. Wer nur die Tabelle ansieht, merkt davon nichts.
+Dass die Regeln im Browser bestätigt sind, beweist dabei nichts: Zählt
+nur das Konto, zu dem das **Token** gehört, und das muss nicht dasselbe
+sein. Welche Wettbewerbe betroffen sind, zeigt
+
+```bash
+python scripts/kaggle_diagnose.py --alle
+```
+
+**In beiden Fällen gilt:** Ein fehlgeschlagener Download überspringt den
+Datensatz **ohne jede Zeile** in der Ergebnisdatei, auch ohne Fehlerzeile.
+Wer hinterher nur die Tabelle ansieht, merkt davon nichts — am Ende des
+Laufs steht trotzdem `Ergebnisse -> …`.
 
 Das Log wird **angehängt**, nicht überschrieben — ein zweiter Lauf nach dem
 Akzeptieren der Regeln löscht also die bereits gemessenen Zeiten nicht.

@@ -128,7 +128,8 @@ dl.PROJECT_TOKEN_FILE = WORK / "projekt_token"
 dl.TOKEN_FILE = WORK / "home_token"
 try:
     os.environ["KAGGLE_API_TOKEN"] = TOKEN
-    check("Header aus Umgebung", dl.read_token() == headers)
+    check("Header aus Umgebung",
+          dl.read_token()["Authorization"] == headers["Authorization"])
 
     os.environ["KAGGLE_API_TOKEN"] = dl.PLACEHOLDER
     try:
@@ -146,7 +147,8 @@ try:
 
     os.environ.pop("KAGGLE_API_TOKEN")
     dl.TOKEN_FILE.write_text(TOKEN + "\n", encoding="utf-8")
-    check("Header aus Home-Datei, Umbruch entfernt", dl.read_token() == headers)
+    check("Header aus Home-Datei, Umbruch entfernt",
+          dl.read_token()["Authorization"] == headers["Authorization"])
 
     dl.PROJECT_TOKEN_FILE.write_text("KGAT_" + "p" * 30, encoding="utf-8")
     check(
@@ -217,6 +219,66 @@ check("n_fast_eindeutig ist weg", "n_fast_eindeutig" not in ef.COLUMNS)
 print("\n=== Metriken: Zuordnung aus der Uebersichtstabelle ===")
 import metrics as mk  # noqa: E402
 import run_models as rm  # noqa: E402
+
+print("\n=== Diagnose: Deutung der Statuscodes ===")
+import kaggle_diagnose as kd  # noqa: E402
+
+
+def _zeile(dateien=200, alles=200, einzeln=200):
+    return {"slug": "playground-series-s5e3", "dateien": dateien,
+            "alles": alles, "einzeln": einzeln}
+
+
+def _sagt(zeilen, stueck):
+    return any(stueck in satz for satz in kd.deutung(zeilen))
+
+
+check("alles gruen -> keine Klage", _sagt([_zeile()], "in Ordnung"))
+check("401 -> Token abgelehnt",
+      _sagt([_zeile(dateien=401, alles=401, einzeln=401)],
+            "lehnt das Token ab"))
+check("nur download-all faellt aus -> Endpunkt",
+      _sagt([_zeile(alles=404)], "dieser eine Endpunkt"))
+check("Daten gesperrt -> Regelzustimmung im Token-Konto",
+      _sagt([_zeile(dateien=404, alles=404, einzeln=404)],
+            "Regelzustimmung"))
+check("unbekanntes Muster wird als solches benannt",
+      _sagt([_zeile(dateien=500, alles=500, einzeln=500)],
+            "Kein bekanntes Muster"))
+check("ohne Zeilen keine Behauptung", kd.deutung([]) == [])
+check("Deutung nennt nie ein Token",
+      all(TOKEN not in satz and "KGAT" not in satz
+          for z in ([_zeile()], [_zeile(dateien=401)], [_zeile(alles=404)])
+          for satz in kd.deutung(z)))
+
+print("\n=== Diagnose: die Kontrolle auf den User-Agent ===")
+check("requests abgewiesen, eigener kommt durch -> benannt",
+      any("User-Agent von requests" in satz for satz in
+          kd.kontrolle_deuten({"eigener": (200, 63456),
+                               "requests": (404, 0)})))
+check("beides in Ordnung -> nichts zu sagen",
+      kd.kontrolle_deuten({"eigener": (200, 10),
+                           "requests": (200, 10)}) == [])
+check("auch der eigene kommt nicht durch -> Netz zuerst",
+      any("Netz und Erreichbarkeit" in satz for satz in
+          kd.kontrolle_deuten({"eigener": (503, 0),
+                               "requests": (503, 0)})))
+
+print("\n=== Der User-Agent steckt in jeder Anfrage ===")
+_alt_env = os.environ.get("KAGGLE_API_TOKEN")
+os.environ["KAGGLE_API_TOKEN"] = TOKEN
+try:
+    _kopf = dl.read_token()
+finally:
+    if _alt_env is None:
+        os.environ.pop("KAGGLE_API_TOKEN", None)
+    else:
+        os.environ["KAGGLE_API_TOKEN"] = _alt_env
+check("read_token setzt einen User-Agent", "User-Agent" in _kopf)
+check("und nicht den von requests",
+      "python-requests" not in _kopf["User-Agent"], _kopf["User-Agent"])
+check("der User-Agent nennt niemanden persoenlich",
+      "@" not in dl.USER_AGENT and "tobias" not in dl.USER_AGENT.lower())
 
 print("\n=== Fehlende Regelzustimmung nennt den Link ===")
 hinweis = rm._freigabe_hinweis("playground-series-s5e7", "keine_freigabe")

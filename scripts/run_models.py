@@ -876,6 +876,10 @@ def _freigabe_hinweis(slug, status):
     ein fehlgeschlagener Download ueberspringt den Datensatz ohne
     Ergebniszeile, auch ohne Fehlerzeile.
     """
+    if status == "abgewiesen":
+        return ("\n  Kaggle hat die Anfrage ohne Begruendung abgewiesen.\n"
+                "  Kein Rechteproblem. Pruefen mit:\n"
+                "  python scripts/kaggle_diagnose.py --nur-kontrolle")
     if status not in ("regeln_fehlen", "keine_freigabe"):
         return ""
     return ("\n  Kaggle gibt die Daten dieses Wettbewerbs fuer dieses Konto\n"
