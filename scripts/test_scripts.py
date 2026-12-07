@@ -1099,6 +1099,24 @@ check("Regression setzt kein classes_", not hasattr(hr, "classes_"))
 check("Regression fittet auf Fliesskommazahlen",
       nachr.gefittet[1].dtype.kind == "f", str(nachr.gefittet[1].dtype))
 
+# Ohne ein Attribut mit Unterstrich am Ende haelt sklearn den Schaetzer fuer
+# ungefittet. Bei der Klassifikation entsteht classes_, bei der Regression
+# entstand lange keines - die Pipeline warnte dann in jedem Fold, und ab
+# scikit-learn 1.8 waere daraus ein Fehler geworden.
+from sklearn.utils.validation import check_is_fitted as _ist_gefittet  # noqa: E402
+for _aufgabe, _ziel in (("regression", pd_.Series([1.5, 2.5, 3.5, 4.5])),
+                        ("classification", pd_.Series([0, 1, 0, 1]))):
+    _h = rm.TabDPTHuelle(_TabDPTNachbildung(), _aufgabe)
+    _h.fit(X_mini, _ziel)
+    try:
+        _ist_gefittet(_h)
+        _gefittet = True
+    except Exception:
+        _gefittet = False
+    check("{} gilt nach fit als gefittet".format(_aufgabe), _gefittet)
+    check("{} merkt sich die Merkmalszahl".format(_aufgabe),
+          _h.n_features_in_ == X_mini.shape[1], str(_h.n_features_in_))
+
 # Version: ens und kontext aendern das Ergebnis und muessen drinstehen.
 rm.TABDPT_ENSEMBLE = 8
 rm.TABDPT_KONTEXT = 0

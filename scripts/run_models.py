@@ -405,6 +405,13 @@ class TabDPTHuelle(BaseEstimator):
     def fit(self, X, y):
         X = np.asarray(X, dtype=float)
         y = np.asarray(y)
+        # Woran sklearn erkennt, dass fit() gelaufen ist: irgendein Attribut
+        # mit Unterstrich am Ende. Bei der Klassifikation entsteht weiter
+        # unten classes_, bei der Regression entstand bisher keines - und
+        # dann warnte die Pipeline bei jedem Fold "is not fitted yet",
+        # obwohl sie es war. Ab scikit-learn 1.8 waere daraus ein Fehler
+        # geworden. n_features_in_ ist dafuer der vorgesehene Name.
+        self.n_features_in_ = X.shape[1]
         if self.aufgabe == "regression":
             self.schaetzer.fit(X, y.astype(float))
             return self
