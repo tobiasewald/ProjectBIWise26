@@ -109,7 +109,7 @@ print("\n=== Fehlerfaelle ===")
 status, _, _ = dl.download("ohne-regeln", headers)
 check("403 -> regeln_fehlen", status == "regeln_fehlen", status)
 status, _, _ = dl.download("gibt-es-nicht", headers)
-check("404 -> http_404", status == "http_404", status)
+check("404 -> keine_freigabe", status == "keine_freigabe", status)
 (dl.DATA_DIR / "gut" / ".done").unlink()  # sonst greift die Wiederaufnahme
 status, _, _ = dl.download("gut", {"Authorization": "Bearer falsch"})
 check("falsches Token -> http_401", status == "http_401", status)
@@ -218,6 +218,18 @@ print("\n=== Metriken: Zuordnung aus der Uebersichtstabelle ===")
 import metrics as mk  # noqa: E402
 import run_models as rm  # noqa: E402
 
+print("\n=== Fehlende Regelzustimmung nennt den Link ===")
+hinweis = rm._freigabe_hinweis("playground-series-s5e7", "keine_freigabe")
+check("404 nennt die Regel-URL",
+      "competitions/playground-series-s5e7/rules" in hinweis, hinweis)
+check("403 nennt sie auch",
+      "/rules" in rm._freigabe_hinweis("abc", "regeln_fehlen"))
+check("anderer Fehler bekommt keinen Regel-Hinweis",
+      rm._freigabe_hinweis("abc", "http_500") == "")
+check("der Hinweis nennt kein Token",
+      "KGAT" not in hinweis and TOKEN not in hinweis)
+
+print("\n=== Metriken: Codes und Richtungen ===")
 check("alle Codes haben eine Richtung", set(mk.RICHTUNG) == set(mk.TEXT_ZU_CODE.values()))
 check("alle Codes sagen was sie brauchen", set(mk.BRAUCHT) == set(mk.RICHTUNG))
 check("alle Codes nennen ihre Aufgaben", set(mk.AUFGABEN) == set(mk.RICHTUNG))

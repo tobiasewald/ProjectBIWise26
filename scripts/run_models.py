@@ -868,6 +868,21 @@ def rechne(slug, name, variante, zeile, metrik_text):
     return basis
 
 
+def _freigabe_hinweis(slug, status):
+    """Bei fehlender Regelzustimmung den Link zum Bestaetigen nachstellen.
+
+    Ohne diesen Hinweis endet der Lauf mit einer Zahl - http_404 -
+    und die sagt nicht, was zu tun ist. Geschrieben wird dabei nichts:
+    ein fehlgeschlagener Download ueberspringt den Datensatz ohne
+    Ergebniszeile, auch ohne Fehlerzeile.
+    """
+    if status not in ("regeln_fehlen", "keine_freigabe"):
+        return ""
+    return ("\n  Kaggle gibt die Daten dieses Wettbewerbs fuer dieses Konto\n"
+            "  nicht frei. Regeln bestaetigen, dann erneut starten:\n"
+            "  https://www.kaggle.com/competitions/{}/rules".format(slug))
+
+
 def hole_daten(slug):
     """Laedt den Datensatz von Kaggle, wenn er lokal fehlt.
 
@@ -881,7 +896,8 @@ def hole_daten(slug):
     dl.DATA_DIR = DATA_DIR
     status, sekunden, megabytes = dl.download(slug, dl.read_token())
     if status not in ("ok", "uebersprungen"):
-        raise RuntimeError("Download von {} fehlgeschlagen: {}".format(slug, status))
+        raise RuntimeError("Download von {} fehlgeschlagen: {}{}".format(
+            slug, status, _freigabe_hinweis(slug, status)))
     return sekunden, megabytes
 
 
@@ -1352,7 +1368,8 @@ def main():
             try:
                 hole_daten(slug)
             except Exception as exc:
-                print("Download fehlgeschlagen: " + str(exc)[:90])
+                # 90 Zeichen reichten fuer die Regel-URL nicht.
+                print("Download fehlgeschlagen: " + str(exc)[:300])
                 continue
         else:
             print(kopf + " ... ", end="", flush=True)

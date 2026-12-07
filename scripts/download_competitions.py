@@ -88,6 +88,14 @@ def download(slug, headers):
     if response.status_code == 403:
         # Die Wettbewerbsregeln muessen einmalig im Browser akzeptiert werden.
         return "regeln_fehlen", 0.0, 0.0
+    if response.status_code == 404:
+        # Nicht "gibt es nicht": Ohne Token antwortet dieser Endpunkt mit 401,
+        # ein 404 heisst also angemeldet, aber fuer diesen Wettbewerb keine
+        # Datenfreigabe. Die Slugs kommen aus der Uebersichtstabelle, ein
+        # Tippfehler ist damit ausgeschlossen. Uebrig bleibt die fehlende
+        # Regelzustimmung - Kaggle beantwortet die nicht einheitlich, bei
+        # manchen Wettbewerben mit 403, bei anderen mit 404.
+        return "keine_freigabe", 0.0, 0.0
     if response.status_code != 200:
         return "http_" + str(response.status_code), 0.0, 0.0
 
@@ -182,11 +190,13 @@ def main():
         print("  {:<16} {:>3}".format(status, counts[status]))
     print("  Log: " + str(LOG_FILE))
 
-    if counts.get("regeln_fehlen"):
+    ohne_freigabe = (counts.get("regeln_fehlen", 0)
+                     + counts.get("keine_freigabe", 0))
+    if ohne_freigabe:
         print(
             "\n  Bei {} Wettbewerben fehlt die Regelzustimmung. Links mit:\n"
             "  python scripts/download_competitions.py --rules-urls".format(
-                counts["regeln_fehlen"]
+                ohne_freigabe
             )
         )
 

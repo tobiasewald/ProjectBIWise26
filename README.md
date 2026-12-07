@@ -92,10 +92,27 @@ in deutschem Excel direkt richtig. Über `slug` lässt sich die Datei mit der
 | Spalte | Bedeutung |
 |---|---|
 | `slug` | Wettbewerbskennung, Schlüssel für den Join |
-| `status` | `ok`, `uebersprungen`, `regeln_fehlen`, `http_<code>`, `fehler` |
+| `status` | `ok`, `uebersprungen`, `regeln_fehlen`, `keine_freigabe`, `http_<code>`, `fehler` |
 | `sekunden` | **Downloadzeit** |
 | `megabytes` | Größe des Archivs |
 | `zeitpunkt` | wann der Versuch lief |
+
+`regeln_fehlen` und `keine_freigabe` heißen beide dasselbe: Kaggle gibt
+die Daten für dieses Konto nicht frei, weil die Wettbewerbsregeln nicht
+(mehr) bestätigt sind. Der Unterschied liegt nur im Statuscode — manche
+Wettbewerbe antworten mit `403`, andere mit `404`. Dass ein `404` hier
+nicht „gibt es nicht“ bedeutet, lässt sich prüfen: **ohne** Token
+antwortet derselbe Endpunkt mit `401`. Wer ein `404` bekommt, war also
+angemeldet. Die Links zum Bestätigen:
+
+```bash
+python scripts/download_competitions.py --rules-urls --only s5e3 s5e7
+```
+
+`run_models.py` stellt diesen Link seit dem 07.12.2026 selbst hinter die
+Fehlermeldung. Wichtig dabei: Ein fehlgeschlagener Download überspringt
+den Datensatz **ohne jede Zeile** in der Ergebnisdatei, auch ohne
+Fehlerzeile. Wer nur die Tabelle ansieht, merkt davon nichts.
 
 Das Log wird **angehängt**, nicht überschrieben — ein zweiter Lauf nach dem
 Akzeptieren der Regeln löscht also die bereits gemessenen Zeiten nicht.
