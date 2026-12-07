@@ -260,7 +260,7 @@ deshalb vorab, und nur dann, wenn tatsächlich etwas zu laden ist: Ein Lauf
 auf schon vorhandenen Daten braucht kein Token.
 
 Aufgefallen ist das erst in Colab, und zwar doppelt verdeckt: Die Leiter in
-Abschnitt 13 startet `run_models.py` über `subprocess`, und das schreibt auf
+Abschnitt 2 von `messungen.ipynb` startet `run_models.py` über `subprocess`, und das schreibt auf
 Dateideskriptor 1. Den hat der Jupyter-Kern nicht umgebogen — umgebogen ist
 nur `sys.stdout`. Die Fehlermeldung landete also im Server-Log von Colab und
 nicht in der Zelle, und zu sehen war nur, *dass* keine Ergebniszeile ankam.
@@ -294,6 +294,13 @@ andere Zahlen liefern.
 Deshalb hält jede Ergebniszeile in der Spalte `umgebung` fest, wo sie
 entstanden ist (`colab py3.13.18 skl1.6.1 xgb3.4.1`). Gemischte Messungen
 fallen damit auf, statt still in der Tabelle zu liegen.
+
+Das Laufnotebook enthält nur den Lauf: Einrichten, je einen Abschnitt pro
+Modell, die Rangauswertung, und als Letztes die zweite Variante über die
+volle Datenmenge. Die abgeschlossenen Einmalmessungen zu Laufzeit und
+Speichergrenzen stehen getrennt davon in
+[`notebooks/messungen.ipynb`](notebooks/messungen.ipynb); sie gehören nicht
+zum Lauf und müssen für Forschungsfrage 1 nicht wiederholt werden.
 
 Das Notebook holt jeden Datensatz von Kaggle, rechnet ihn und löscht ihn
 wieder — auf der Platte liegt nie mehr als einer, auf Drive landet nur die
@@ -771,11 +778,11 @@ gebaut, was zur Frage nach der Deckelung passt.
 **Eingebaut ist beides** (`--modelle tabicl`), benutzt wird **eines**: Die
 Arbeit vergleicht drei Fundamentmodelle, nicht vier. Welches, entscheidet die
 Hardware — ist in Colab keine Karte mit Rechenfähigkeit 8.0 zu bekommen,
-TabICL. Im Notebook sind es Abschnitt 8 (TabDPT) und Abschnitt 12 (TabICL),
+TabICL. Im Laufnotebook sind es Abschnitt 8 (TabDPT) und Abschnitt 9 (TabICL),
 und der benutzte steht in jeder Ergebniszeile.
 
 > **Nachtrag 06.12.2026: Die Voraussetzung hat sich geändert.** In der
-> Lastmessung (Abschnitt 13) meldete jede Stufe
+> Lastmessung (`messungen.ipynb`, Abschnitt 2) meldete jede Stufe
 > `GPU: NVIDIA L4 | Rechenfaehigkeit 8.9 | 22.0 GiB`. Eine L4 erfüllt also
 > die Bedingung, an der TabDPT bisher scheiterte, und Abschnitt 8 ist auf so
 > einer Laufzeit lauffähig. Die Entscheidung für TabICL war unter der Annahme
@@ -867,7 +874,7 @@ werden.
 
 ### Wie hoch geht es? Die Lastmessung
 
-Abschnitt 13 des Notebooks misst, bei welcher Zeilenzahl TabICL und TabPFN
+Abschnitt 2 von `messungen.ipynb` misst, bei welcher Zeilenzahl TabICL und TabPFN
 auf der vorhandenen Karte aufhören — gestuft von 25.000 Zeilen an, jede Stufe
 das Doppelte, bis etwas bricht. Gerechnet wird auf **S4E7**: 11.504.798
 Zeilen, dort gehen der Leiter nie die Zeilen aus, sie endet nur, wenn das
@@ -899,7 +906,7 @@ heißt“, warum das in keinen Ergebnislauf gehört.
 
 Der Preis von S4E7: 10 Merkmale. Aufmerksamkeit wächst mit Zeilen *und*
 Spalten, die gefundene Zahl ist also die günstigste und nicht die allgemeine.
-Abschnitt 13c rechnet dieselbe Stufe deshalb auf S5E12 nach (700.000 Zeilen,
+Abschnitt 2c von `messungen.ipynb` rechnet dieselbe Stufe deshalb auf S5E12 nach (700.000 Zeilen,
 24 Merkmale).
 
 ### Was „ungetunt“ heißt
@@ -929,7 +936,7 @@ einer Stellschraube aussieht. Sie ist keine: `ignore_pretraining_limits`
 ändert am Modell nichts, es schaltet nur die Weigerung ab, überhaupt zu
 rechnen (`TabPFNValidationError`, siehe `docs/grenzen_und_laufzeit.md`).
 Trotzdem steht der Schalter **nicht** in den Ergebnisläufen, sondern nur in
-der Lastmessung von Abschnitt 13: Oberhalb seiner Vortrainingsgrenze ist
+der Lastmessung (`messungen.ipynb`, Abschnitt 2): Oberhalb seiner Vortrainingsgrenze ist
 TabPFN außerhalb seiner Spezifikation, und ein Ergebnis von dort wäre nicht
 mehr dasselbe Modell wie das, das Prior Labs beschreibt. Zeilen aus so einem
 Lauf tragen `grenzenaus` in `modell_version`.

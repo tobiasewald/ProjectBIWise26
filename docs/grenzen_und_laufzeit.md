@@ -85,7 +85,7 @@ Paket. Im Quelltext steht das so:
 
 Aus der Gewichtsdatei gelesen haben wir den Wert nicht, die liegt nur in
 Colab. Gemessen haben wir ihn: **Er ist mindestens 160.000** (Leiter vom
-06.12.2026, Abschnitt 13 des Notebooks, TabPFN 10.3.0 unter `V3_5`). Bei
+06.12.2026, `messungen.ipynb` Abschnitt 2, TabPFN 10.3.0 unter `V3_5`). Bei
 200.000 Zeilen und fünf Folds sieht `fit()` 160.000 Zeilen, und
 `_validate_num_samples_and_features` hat nicht widersprochen — ohne
 `ignore_pretraining_limits`.
@@ -297,7 +297,7 @@ feste Zahl 10.000; der Name der Variante folgt aus ihr, sodass solche Läufe
 unter `n5000` und `n20000` landen und die Hauptauswertung nicht berühren
 können.
 
-Abschnitt 11 des Colab-Notebooks misst S5E1 und S5E5 **zweimal in derselben
+Abschnitt 1 von `messungen.ipynb` misst S5E1 und S5E5 **zweimal in derselben
 Sitzung**, mit 5.000 und mit 20.000 Zeilen. Viermal so viele Zeilen:
 
 | | erwarteter Faktor |
@@ -367,7 +367,7 @@ Zeilen hätten 30 von 34 Datensätzen genug Zeilen, bei 200.000 noch 24, bei
 
 Der Preis: S4E7 hat bloß **10 Merkmale**. Aufmerksamkeit wächst mit Zeilen
 *und* Spalten, die gefundene Zeilenzahl ist also die günstigste und nicht die
-allgemeine. Abschnitt 13c rechnet dieselbe Stufe deshalb auf S5E12 nach
+allgemeine. Abschnitt 2c von `messungen.ipynb` rechnet dieselbe Stufe deshalb auf S5E12 nach
 (700.000 Zeilen, 24 Merkmale). Fällt sie dort um, gilt die Zahl nur für
 schmale Tabellen, und genau so muss sie dann auch dastehen.
 
@@ -495,7 +495,7 @@ nachgetragen: **NVIDIA L4, 22,0 GiB, Rechenfähigkeit 8.9.**
 **Die Folge reicht weiter als die Lastmessung.** Eine L4 hat
 Rechenfähigkeit 8.9, und damit ist die Bedingung erfüllt, an der TabDPT
 bisher gescheitert ist: FlashAttention braucht `sm80` oder mehr, die T4 hat
-7.5. Abschnitt 8 des Notebooks ist auf dieser Laufzeit also lauffähig. Dass
+7.5. Abschnitt 8 des Laufnotebooks ist auf dieser Laufzeit also lauffähig. Dass
 TabICL anstelle von TabDPT in die Arbeit kommt, war eine Entscheidung *unter
 der Annahme*, dass keine L4 zu bekommen ist — diese Annahme gilt nicht mehr
 und die Entscheidung ist neu zu treffen. Begründung und Abwägung stehen in
