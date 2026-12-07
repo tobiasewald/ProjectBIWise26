@@ -213,7 +213,7 @@ Drei Dinge zum Lesen dieser Tabelle:
 
 ### Die Eingangsgrößen
 
-33 Datensätze mit bekannter Zeilenzahl, zusammen 29.671.882 Zeilen.
+34 Datensätze mit bekannter Zeilenzahl, zusammen 29.836.916 Zeilen.
 
 | | Zeilen |
 |---|---|
@@ -362,7 +362,7 @@ Modell hergibt.
 S4E7 hat 11.504.798 Zeilen. Die Leiter geht dort nie die Zeilen aus, sie
 endet nur, wenn das Modell endet — bei jedem anderen Datensatz wäre nicht
 unterscheidbar, ob die Decke am Modell lag oder an der Tabelle. Bei 50.000
-Zeilen hätten 29 von 33 Datensätzen genug Zeilen, bei 200.000 noch 24, bei
+Zeilen hätten 30 von 34 Datensätzen genug Zeilen, bei 200.000 noch 24, bei
 500.000 noch 21, bei 1.000.000 nur noch 4.
 
 Der Preis: S4E7 hat bloß **10 Merkmale**. Aufmerksamkeit wächst mit Zeilen

@@ -161,6 +161,15 @@ auch Wettbewerbe ohne heruntergeladene Daten oder extrahierte Merkmale
 enthalten. Da `download_log.csv` Einträge anhängt, wird daraus pro Wettbewerb
 der letzte Logeintrag verwendet. Fehlende Werte bleiben leer.
 
+**`status` in `basicdata.csv` sagt, was der Download getan hat, nicht ob
+der Datensatz zur Studie gehört.** `ok` heißt heruntergeladen,
+`uebersprungen` heißt *lag schon da* (die Marke `.done` im Zielordner),
+`regeln_fehlen` heißt, dass die Wettbewerbsregeln noch nicht bestätigt
+sind. Gerechnet wird auf **34** Datensätzen; einer davon, S4E1, steht auf
+`uebersprungen`, weil seine Daten beim letzten Downloadlauf bereits
+vorhanden waren. Wer `status = ok` zählt, kommt deshalb auf 33 und
+verzählt sich um diesen einen.
+
 ## 3. Modelle durchlaufen lassen
 
 ```bash
@@ -395,7 +404,7 @@ das Verhältnis der Speicherforderungen. Auf dieselbe Rechnung angewendet
 heißt das für die Zeit:
 
     729 s × 20,9 ≈ 4,2 Stunden je Datensatz
-    33 Datensätze    ≈ 5 bis 6 Tage
+    34 Datensätze    ≈ 5 bis 6 Tage
 
 Das ist eine Hochrechnung aus **einer** Messung, nicht eine Messung — aber
 auch bei linearer statt quadratischer Skalierung bleiben rund 30 Stunden. Auf
@@ -724,7 +733,7 @@ und der benutzte steht in jeder Ergebniszeile.
 > getroffen, dass keine L4 zu bekommen ist — sie ist damit **neu zu treffen**,
 > mit den inhaltlichen Argumenten aus der Tabelle oben statt mit der
 > Hardware. Zu bedenken: Colab *vergibt* eine L4, es garantiert sie nicht;
-> ein TabDPT-Lauf über 33 Datensätze braucht sie über Stunden, und bleibt die
+> ein TabDPT-Lauf über 34 Datensätze braucht sie über Stunden, und bleibt die
 > Zuteilung beim nächsten Start aus, steht man ohne das dritte Modell da.
 
 Was TabICL **nicht** braucht, und TabDPT schon: eine Hülle.
