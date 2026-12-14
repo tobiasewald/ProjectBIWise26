@@ -43,6 +43,20 @@ Q_005 = {
 }
 
 
+# Welche Modelle ohne --modelle verglichen werden: die sechs ungetunten aus
+# Forschungsfrage 1.
+#
+# Die getunten Zeilen (rf_tuned, xgb_tuned) stehen in derselben Datei, gibt es
+# aber nur fuer die vier Datensaetze von Forschungsfrage 2. Ohne diese Liste
+# wuerden sie als zwei weitere Modelle mitzaehlen - und weil Friedman und
+# Nemenyi fuer jeden Datensatz jedes Modell brauchen, fielen die uebrigen 30
+# Datensaetze stillschweigend heraus. Aus 34 wuerden 4, ohne Fehlermeldung.
+#
+# Fuer Forschungsfrage 2 werden sie ausdruecklich angefordert:
+#     --modelle rf rf_tuned xgb xgb_tuned tabpfn tabfm tabdpt tabicl
+STANDARD_MODELLE = ["rf", "xgb", "tabpfn", "tabfm", "tabdpt", "tabicl"]
+
+
 def lade_ergebnisse(pfad, variante, modelle):
     """Ergebnistabelle als slug x modell, nur vollstaendige Datensaetze."""
     roh = pd.read_csv(pfad, sep=";", encoding="utf-8-sig")
@@ -193,7 +207,9 @@ def main():
     )
     parser.add_argument("--ergebnisse", default=str(ERGEBNISSE))
     parser.add_argument("--variante", default="n10000")
-    parser.add_argument("--modelle", nargs="+", help="nur diese Modelle vergleichen")
+    parser.add_argument("--modelle", nargs="+", default=STANDARD_MODELLE,
+                        help="nur diese Modelle vergleichen; ohne Angabe die sechs"
+                             " ungetunten aus Forschungsfrage 1")
     parser.add_argument("--ausgabe", default=str(AUSGABE_DIR))
     args = parser.parse_args()
 

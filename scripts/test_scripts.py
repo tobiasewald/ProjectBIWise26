@@ -1299,8 +1299,162 @@ try:
 finally:
     dl.download, dl.read_token = echt_download, echt_token
 
-print("\n=== Raenge: Richtung wird beachtet ===")
+print("\n=== Tuning: die Suche sieht den Testteil nie ===")
+# Das ist die eine Eigenschaft, an der bei Forschungsfrage 2 alles haengt.
+# Sieht die Suche den Testteil des aeusseren Folds, faellt der gemessene
+# Gewinn zu hoch aus - und zwar genau bei der Frage, ob Tuning reicht, um die
+# Fundamentmodelle einzuholen. Geprueft wird deshalb an den Zeilenzahlen:
+# Kein einziges fit() darf mehr Zeilen sehen als der Trainingsteil hat.
+from sklearn.ensemble import RandomForestClassifier as _EchterWald  # noqa: E402
+
+
+class SpionWald(_EchterWald):
+    """Merkt sich, wie viele Zeilen jedes fit() bekommen hat."""
+
+    groessen = []
+
+    def fit(self, X, y, **kw):
+        SpionWald.groessen.append(len(X))
+        return super().fit(X, y, **kw)
+
+
+_wald_vorher = rm.RandomForestClassifier
+_versuche_vorher, _innen_vorher = rm.TUNING_VERSUCHE, rm.TUNING_INNEN
+try:
+    rm.RandomForestClassifier = SpionWald
+    rm.TUNING_VERSUCHE, rm.TUNING_INNEN = 2, 2
+
+    _rng = np_.random.default_rng(0)
+    _X = pd_.DataFrame(_rng.normal(size=(120, 4)), columns=list("abcd"))
+    _y = pd_.Series((_X["a"] + _rng.normal(scale=0.3, size=120) > 0).astype(int))
+    _X_tr, _X_te = _X.iloc[:100], _X.iloc[100:]
+    _y_tr, _y_te = _y.iloc[:100], _y.iloc[100:]
+
+    SpionWald.groessen = []
+    _wert, _sek, _gewaehlt = rm.ein_fold(
+        "rf_tuned", "binaer", "auc", _X_tr, _X_te, _y_tr, _y_te,
+        rm.vorverarbeitung(_X_tr))
+
+    check("kein fit sieht mehr als den Trainingsteil",
+          max(SpionWald.groessen) == len(_X_tr),
+          "groesstes fit {} von {} Trainingszeilen".format(
+              max(SpionWald.groessen), len(_X_tr)))
+    check("der Testteil bleibt draussen",
+          all(g < len(_X_tr) + len(_X_te) for g in SpionWald.groessen))
+    check("2 Versuche mal 2 innere Folds, dann einmal neu auf allem",
+          sorted(SpionWald.groessen) == [50, 50, 50, 50, 100],
+          str(sorted(SpionWald.groessen)))
+    check("die gewaehlten Parameter kommen zurueck",
+          isinstance(_gewaehlt, dict) and "n_estimators" in _gewaehlt)
+    check("die Zeit enthaelt die Suche", _sek > 0)
+
+    check("modell_version nennt Budget und innere Folds",
+          rm.modell_version("rf_tuned") == "rf getunt zufallssuche 2versuche 2innen",
+          rm.modell_version("rf_tuned"))
+
+    # Ungetunt bleibt alles wie bisher, nur dass ein drittes Feld zurueckkommt.
+    SpionWald.groessen = []
+    _wert2, _sek2, _leer = rm.ein_fold(
+        "rf", "binaer", "auc", _X_tr, _X_te, _y_tr, _y_te,
+        rm.vorverarbeitung(_X_tr))
+    check("ungetunt wird genau einmal trainiert", SpionWald.groessen == [100],
+          str(SpionWald.groessen))
+    check("ungetunt gibt keine Parameterwahl", _leer == {})
+finally:
+    rm.RandomForestClassifier = _wald_vorher
+    rm.TUNING_VERSUCHE, rm.TUNING_INNEN = _versuche_vorher, _innen_vorher
+
+print("\n=== Tuning: Suchrichtung, innere Folds, Parameterdatei ===")
+# Gesucht wird immer nach dem groessten Wert. Bei RMSE ist aber klein gut,
+# deshalb muss der Punktgeber das Vorzeichen drehen - sonst wuerde die Suche
+# das schlechteste Modell waehlen.
+
+
+class _Fest:
+    """Ein Modell, das immer dieselbe Zahl vorhersagt."""
+
+    def __init__(self, wert):
+        self.wert = wert
+
+    def predict(self, X):
+        return np_.full(len(X), self.wert)
+
+
+_punkte = rm.punktgeber("rmse")
+_X_egal = np_.zeros((3, 1))
+_y_wahr = np_.array([1.0, 2.0, 3.0])
+check("bei RMSE gewinnt der kleinere Fehler",
+      _punkte(_Fest(2.0), _X_egal, _y_wahr) > _punkte(_Fest(9.0), _X_egal, _y_wahr))
+check("bei RMSE ist der Punktwert negativ",
+      _punkte(_Fest(2.0), _X_egal, _y_wahr) < 0)
+
+_punkte_auc = rm.punktgeber("auc")
+check("bei AUC bleibt das Vorzeichen", rm.mk.RICHTUNG["auc"] == 1)
+
+# Eine Klasse mit nur zwei Mitgliedern laesst keine drei geschichteten Folds
+# zu. Statt abzubrechen wird heruntergezaehlt.
+_y_selten = np_.array([0] * 20 + [1, 1])
+check("innere Folds sinken auf die seltenste Klasse",
+      rm.InnereFolds("binaer", 3).get_n_splits(None, _y_selten) == 2)
+check("ohne seltene Klasse bleibt es bei der Vorgabe",
+      rm.InnereFolds("binaer", 3).get_n_splits(None, np_.array([0] * 20 + [1] * 20)) == 3)
+check("bei Regression wird nicht geschichtet",
+      rm.InnereFolds("regression", 3).get_n_splits(None, np_.arange(20)) == 3)
+
+# Die Parameterdatei liegt neben der Ergebnisdatei und laesst model_results.csv
+# unberuehrt - die lesen die Auswertung und die Skripte der anderen.
+_out_vorher = rm.OUT_FILE
+try:
+    rm.OUT_FILE = WORK / "tunausgabe" / "model_results.csv"
+    rm.append_tuning([{"slug": "s9e9", "modell": "rf_tuned", "variante": "n10000",
+                       "fold": 1, "parameter": '{"n_estimators": 100}',
+                       "modell_version": "x", "zeitpunkt": "jetzt"}])
+    _param_datei = WORK / "tunausgabe" / "tuning_params.csv"
+    check("tuning_params.csv liegt neben den Ergebnissen", _param_datei.is_file())
+    with open(_param_datei, encoding="utf-8-sig", newline="") as _h:
+        _zeilen = list(csv.DictReader(_h, delimiter=";"))
+    check("die Parameterzeile steht vollstaendig drin",
+          len(_zeilen) == 1 and _zeilen[0]["modell"] == "rf_tuned"
+          and _zeilen[0]["fold"] == "1")
+    check("leere Uebergabe schreibt nichts",
+          rm.append_tuning([]) is None)
+finally:
+    rm.OUT_FILE = _out_vorher
+
+print("\n=== Raenge: getunte Zeilen zaehlen nicht von allein mit ===")
 import aggregate_ranks as ar  # noqa: E402
+
+# Der getunte Lauf schreibt in dieselbe Datei, aber nur fuer vier Datensaetze.
+# Wuerden rf_tuned und xgb_tuned ohne Nachfrage als eigene Modelle gelten,
+# fielen alle Datensaetze ohne sie heraus - aus 34 wuerden 4, lautlos.
+_mix = WORK / "mix_ergebnisse.csv"
+_zeilen_mix = []
+for _slug, _hat_tuned in (("d1", True), ("d2", False), ("d3", False)):
+    for _mod in ("rf", "xgb", "rf_tuned"):
+        if _mod == "rf_tuned" and not _hat_tuned:
+            continue
+        _zeilen_mix.append({
+            "slug": _slug, "modell": _mod, "variante": "n10000", "status": "ok",
+            "wert_mittel": "0.9" if _mod == "rf" else "0.8",
+            "richtung": "1", "metrik_code": "auc", "umgebung": "test",
+        })
+with open(_mix, "w", newline="", encoding="utf-8-sig") as _h:
+    _w = csv.DictWriter(_h, fieldnames=list(_zeilen_mix[0]), delimiter=";")
+    _w.writeheader()
+    _w.writerows(_zeilen_mix)
+
+_voll, _, _, _fehlend, _ = ar.lade_ergebnisse(_mix, "n10000", ar.STANDARD_MODELLE)
+check("ohne Angabe bleiben alle drei Datensaetze drin",
+      len(_voll) == 3 and _fehlend == [], "{} Datensaetze".format(len(_voll)))
+check("rf_tuned ist dann keine Spalte", "rf_tuned" not in _voll.columns)
+
+_voll2, _, _, _fehlend2, _ = ar.lade_ergebnisse(
+    _mix, "n10000", ["rf", "xgb", "rf_tuned"])
+check("ausdruecklich angefordert zaehlt rf_tuned mit",
+      len(_voll2) == 1 and sorted(_fehlend2) == ["d2", "d3"],
+      "{} vollstaendig, fehlend {}".format(len(_voll2), sorted(_fehlend2)))
+
+print("\n=== Raenge: Richtung wird beachtet ===")
 
 werte_t = pd_.DataFrame(
     {"a": [0.9, 10.0], "b": [0.8, 20.0], "c": [0.7, 30.0]},

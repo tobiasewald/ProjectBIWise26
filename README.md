@@ -1,6 +1,6 @@
 # Kaggle Playground – Datenbeschaffung
 
-Sechs Skripte für Forschungsfrage 1:
+Sechs Skripte:
 
 1. **[`scripts/download_competitions.py`](scripts/download_competitions.py)** —
    lädt die Datensätze aller Playground-Wettbewerbe über die Kaggle-API und
@@ -12,9 +12,11 @@ Sechs Skripte für Forschungsfrage 1:
    führt Wettbewerbsübersicht, extrahierte Merkmale und Download-Log in einer
    Tabelle zusammen.
 4. **[`scripts/run_models.py`](scripts/run_models.py)** —
-   lässt Random Forest, XGBoost, TabPFN und TabFM ungetunt über die
-   Datensätze laufen und bewertet mit der Metrik, die Kaggle für den
-   jeweiligen Wettbewerb vorgibt.
+   lässt Random Forest, XGBoost, TabPFN, TabFM, TabDPT und TabICL ungetunt
+   über die Datensätze laufen und bewertet mit der Metrik, die Kaggle für den
+   jeweiligen Wettbewerb vorgibt (Forschungsfrage 1). Für Forschungsfrage 2
+   tunt dasselbe Skript Random Forest und XGBoost (`--modelle rf_tuned
+   xgb_tuned`).
 5. **[`scripts/aggregate_ranks.py`](scripts/aggregate_ranks.py)** —
    fasst die Ergebnisse über alle Datensätze zu mittleren Rängen zusammen und
    prüft die Unterschiede statistisch.
@@ -984,6 +986,43 @@ deshalb die Versionen, unter denen gemessen wurde.
 Nebenbei belegt dieselbe Gegenprobe die Reproduzierbarkeit: Der Colab-Lauf
 (Python 3.13) ließ sich unter Windows mit Python 3.12 Fold für Fold exakt
 nachrechnen.
+
+### Und was „getunt" heißt (Forschungsfrage 2)
+
+`--modelle rf_tuned xgb_tuned` rechnet dieselbe Kreuzvalidierung, sucht aber
+vorher Hyperparameter. Entscheidend ist **wo** gesucht wird:
+
+```
+für jeden der 5 äußeren Folds:
+    Trainingsteil (4/5)  ->  50 Ziehungen, bewertet über eine innere 3-fache CV
+    bester Satz          ->  auf dem ganzen Trainingsteil neu trainiert
+    Testteil (1/5)       ->  einmal bewertet, dieser Wert zählt
+```
+
+Die Suche steckt im `fit()` des Modellschritts der Pipeline. Weil die
+Fold-Schleife dort nur den Trainingsteil hineingibt, sieht die Suche den
+Testteil nie — die Schachtelung entsteht von allein, ohne zweite Schleife.
+Würde stattdessen einmal auf dem ganzen Datensatz gesucht, hätten die
+Hyperparameter die Testdaten gesehen und der gemessene Gewinn fiele
+systematisch zu hoch aus. Genau das prüft der Abschnitt *Tuning: die Suche
+sieht den Testteil nie* in `test_scripts.py` nach: Kein einziges `fit()` darf
+mehr Zeilen sehen als der Trainingsteil hat.
+
+Der Startwert der Ziehung ist fest, in allen fünf Folds werden also dieselben
+50 Kandidaten geprüft. Unterschiedliche Entscheidungen zwischen den Folds
+stammen damit aus den Daten und nicht aus einer anderen Ziehung.
+
+`sekunden_fit` enthält bei diesen Zeilen die ganze Suche. Das ist so gewollt:
+Der Vorteil der Bäume in Forschungsfrage 1 war ihre Geschwindigkeit, und ohne
+diese Zahl sähe das Tuning kostenlos aus.
+
+Budget und innere Folds (`--tuning-versuche`, `--tuning-innen`) stehen in
+`modell_version`, Zeilen mit verschiedenem Budget dürfen nicht gemischt
+werden. Die gewählten Parameter je Fold landen neben der Ergebnisdatei in
+`tuning_params.csv`; `model_results.csv` behält ihre Spalten.
+
+Welche Bereiche durchsucht werden und warum, steht in
+[`docs/ff2_tuning.md`](docs/ff2_tuning.md).
 
 ### Vorverarbeitung
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Laesst die Modelle ungetunt ueber die Datensaetze laufen.
+"""Laesst die Modelle ueber die Datensaetze laufen.
 
 Random Forest und XGBoost (--modelle rf xgb) sowie die Fundamentmodelle
 TabPFN, TabFM, TabDPT und TabICL (--modelle tabpfn tabfm tabdpt tabicl). Pro Datensatz wird mit der Metrik
@@ -30,6 +30,13 @@ Die Vorverarbeitung ist fuer alle Modelle gleich (Median fuer Zahlen,
 Ordinalkodierung fuer Text) und wird je Fold nur auf den Trainingsdaten
 angepasst. Sonst vergleicht man Vorverarbeitungen statt Modelle.
 
+Fuer Forschungsfrage 2 gibt es rf_tuned und xgb_tuned. Sie rechnen auf
+denselben Folds wie rf und xgb, suchen aber in jedem Fold erst die
+Hyperparameter - und zwar nur auf dessen Trainingsteil, nie auf dem
+Testteil. Die gewaehlten Parameter landen neben der Ergebnisdatei in
+tuning_params.csv. Was genau gesucht wird und warum, steht in
+docs/ff2_tuning.md.
+
 Jede fertige Kombination wird sofort angehaengt und beim naechsten Lauf
 uebersprungen - eine abgebrochene Colab-Sitzung kostet also nur den
 laufenden Datensatz.
@@ -40,11 +47,13 @@ laufenden Datensatz.
     python scripts/run_models.py --deckel 0 --modelle rf
     python scripts/run_models.py --deckel 20000 --modelle tabfm --only s5e1
     python scripts/run_models.py --deckel 50000 --modelle tabicl --only s4e7
+    python scripts/run_models.py --modelle rf_tuned xgb_tuned --only s4e8 s5e6
 """
 
 import argparse
 import csv
 import gc
+import json
 import os
 import platform
 import re
@@ -62,7 +71,8 @@ from sklearn.base import BaseEstimator
 from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier, RandomForestRegressor
 from sklearn.impute import SimpleImputer
-from sklearn.model_selection import KFold, StratifiedKFold, train_test_split
+from sklearn.model_selection import (
+    KFold, RandomizedSearchCV, StratifiedKFold, train_test_split)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import LabelEncoder, OrdinalEncoder
 from xgboost import XGBClassifier, XGBRegressor
@@ -79,6 +89,13 @@ SEED = 42
 FOLDS = 5
 SUBSAMPLE = 10_000
 
+# Tuning (Forschungsfrage 2). Die Suche laeuft in jedem der FOLDS aeusseren
+# Folds getrennt und sieht dabei nur dessen Trainingsteil - siehe
+# docs/ff2_tuning.md. Beide Zahlen stehen in modell_version, Zeilen mit
+# verschiedenem Budget duerfen nicht gemischt werden.
+TUNING_VERSUCHE = 50
+TUNING_INNEN = 3
+
 COLUMNS = [
     "slug", "modell", "variante", "aufgabe", "metrik", "metrik_code",
     "richtung", "n_zeilen_genutzt", "n_features", "folds",
@@ -88,7 +105,9 @@ COLUMNS = [
 ]
 
 KLASSIFIKATION = {"binaer", "multiklasse"}
-MODELLE = ["rf", "xgb", "tabpfn", "tabfm", "tabdpt", "tabicl"]
+MODELLE = ["rf", "xgb", "tabpfn", "tabfm", "tabdpt", "tabicl",
+           "rf_tuned", "xgb_tuned"]
+GETUNT = {"rf_tuned": "rf", "xgb_tuned": "xgb"}
 
 # TabPFN-Gewichtsstand. Gerechnet wird in jedem Fall lokal; der Unterschied
 # liegt nur darin, ob die Gewichte frei heruntergeladen werden duerfen.
@@ -112,7 +131,7 @@ TABPFN_VERSION = "V3_5"
 # eine Weigerung des Pakets, keine Grenze der Karte - mit
 # ignore_pretraining_limits=True rechnet es weiter.
 #
-# Nur fuer die Lastmessung (Abschnitt 13 im Notebook) gedacht. Ergebniszeilen
+# Nur fuer die Lastmessung (Abschnitt 2 von messungen.ipynb) gedacht. Ergebniszeilen
 # aus so einem Lauf stehen ausserhalb der Modellspezifikation und duerfen
 # nicht neben den anderen in der Rangtabelle landen; damit das sichtbar
 # bleibt, steht der Schalter in modell_version.
@@ -443,6 +462,12 @@ def modell_version(name):
     Bei den Fundamentmodellen entscheidet das ueber das Ergebnis, bei rf und
     xgb steht die Bibliotheksversion schon in umgebung().
     """
+    if name in GETUNT:
+        # Budget und innere Folds entscheiden mit ueber das Ergebnis: Eine
+        # Suche mit 200 Versuchen findet mehr als eine mit 50. Zeilen mit
+        # verschiedenen Zahlen duerfen deshalb nicht gemischt werden.
+        return "{} getunt zufallssuche {}versuche {}innen".format(
+            GETUNT[name], TUNING_VERSUCHE, TUNING_INNEN)
     if name == "tabpfn":
         import tabpfn
         return "tabpfn {} {}{}".format(
@@ -497,8 +522,113 @@ def umgebung():
     )
 
 
-def modell(name, aufgabe):
-    """Ungetuntes Modell. Gesetzt werden nur Startwert und Kernzahl."""
+def suchraum(name):
+    """Der Bereich, in dem gesucht wird - fuer rf und xgb getrennt.
+
+    Bewusst weit gefasst: Die Voreinstellungen von sklearn und XGBoost sollen
+    mitten darin liegen und nicht am Rand, sonst waere der gemessene Gewinn
+    schon durch die Wahl des Bereichs vorgezeichnet.
+    """
+    from scipy.stats import loguniform, randint, uniform
+
+    if name == "rf":
+        return {
+            "n_estimators": randint(100, 1001),
+            # None heisst: voll ausbauen, die Voreinstellung von sklearn.
+            "max_depth": [None] + list(range(5, 51, 5)),
+            "min_samples_split": randint(2, 21),
+            "min_samples_leaf": randint(1, 21),
+            # sqrt ist die Voreinstellung bei Klassifikation, 1.0 bei
+            # Regression - beide stehen mit drin.
+            "max_features": ["sqrt", "log2", 0.3, 0.5, 0.7, 0.9, 1.0],
+        }
+    return {
+        "n_estimators": randint(100, 1501),
+        "learning_rate": loguniform(0.01, 0.3),
+        "max_depth": randint(3, 13),
+        "min_child_weight": randint(1, 21),
+        "subsample": uniform(0.5, 0.5),
+        "colsample_bytree": uniform(0.5, 0.5),
+        "reg_lambda": loguniform(1e-3, 10),
+        "reg_alpha": loguniform(1e-3, 10),
+        "gamma": uniform(0, 5),
+    }
+
+
+def punktgeber(code):
+    """Bewertet einen Versuch der Suche mit genau der Kaggle-Metrik.
+
+    Die Suche maximiert immer, RMSE und RMSLE sind aber kleiner besser.
+    Deshalb wird mit RICHTUNG multipliziert.
+
+    Dass hier eine eigene Funktion steht und nicht make_scorer, liegt an
+    MAP@3: Die Metrik braucht die Reihenfolge der Klassen, und die kennt nur
+    das Modell selbst.
+    """
+    def punkte(geschaetzt, X, y):
+        if mk.BRAUCHT[code] == "proba":
+            vorhersage = geschaetzt.predict_proba(X)
+            klassen = getattr(geschaetzt, "classes_", None)
+        else:
+            vorhersage = geschaetzt.predict(X)
+            klassen = None
+        return mk.RICHTUNG[code] * mk.bewerte(code, y, vorhersage, klassen)
+    return punkte
+
+
+class InnereFolds:
+    """Die Aufteilung der inneren Suche, geschichtet wie die aeussere.
+
+    Eine eigene Klasse statt StratifiedKFold, weil die Zahl der Folds von y
+    abhaengt: Hat eine Klasse weniger Mitglieder als Folds geplant sind, geht
+    die Schichtung nicht auf und sklearn bricht ab. Hier wird die Zahl
+    stattdessen so weit gesenkt, wie die seltenste Klasse es zulaesst.
+    Lieber zwei innere Folds als ein Abbruch nach der halben Nacht.
+
+    y steht erst in split() zur Verfuegung, nicht schon beim Bauen der Suche
+    - deshalb faellt die Entscheidung auch erst dort.
+    """
+
+    def __init__(self, aufgabe, teile=None):
+        self.aufgabe = aufgabe
+        self.teile = TUNING_INNEN if teile is None else teile
+
+    def _aufteiler(self, y):
+        if self.aufgabe not in KLASSIFIKATION or y is None:
+            return KFold(n_splits=self.teile, shuffle=True, random_state=SEED)
+        seltenste = int(pd.Series(np.asarray(y)).value_counts().min())
+        teile = max(2, min(self.teile, seltenste))
+        return StratifiedKFold(n_splits=teile, shuffle=True, random_state=SEED)
+
+    def split(self, X, y=None, groups=None):
+        return self._aufteiler(y).split(X, y)
+
+    def get_n_splits(self, X=None, y=None, groups=None):
+        return self._aufteiler(y).get_n_splits(X, y)
+
+
+def modell(name, aufgabe, code=None):
+    """Modell fuer einen Fold. Gesetzt werden nur Startwert und Kernzahl.
+
+    Bei den getunten Namen kommt stattdessen eine Suche zurueck. Sie ist
+    selbst ein Modell: fit() sucht und trainiert danach mit dem besten Satz
+    neu. Weil fit() in der Fold-Schleife nur den Trainingsteil des aeusseren
+    Folds bekommt, sieht die Suche den Testteil nie - die Schachtelung
+    entsteht also von allein, ohne eine zweite Schleife.
+    """
+    if name in GETUNT:
+        kern = GETUNT[name]
+        return RandomizedSearchCV(
+            modell(kern, aufgabe),
+            suchraum(kern),
+            n_iter=TUNING_VERSUCHE,
+            cv=InnereFolds(aufgabe),
+            scoring=punktgeber(code),
+            random_state=SEED,
+            refit=True,
+            n_jobs=1,  # rf und xgb nutzen schon alle Kerne
+            error_score="raise",
+        )
     if name == "rf":
         bauart = RandomForestRegressor if aufgabe == "regression" else RandomForestClassifier
         return bauart(random_state=SEED, n_jobs=-1)
@@ -676,6 +806,33 @@ def append_row(row):
         writer.writerow(row)
 
 
+TUNING_SPALTEN = ["slug", "modell", "variante", "fold", "parameter",
+                  "modell_version", "zeitpunkt"]
+
+
+def append_tuning(zeilen):
+    """Schreibt die gewaehlten Hyperparameter neben die Ergebnisdatei.
+
+    Eine eigene Datei, damit model_results.csv ihre Spalten behaelt - die
+    Auswertung und die Skripte der anderen lesen sie.
+
+    Die Parameter stehen als JSON in einer Zelle. Sie sind je Modell
+    verschieden und wuerden als eigene Spalten eine Tabelle mit lauter
+    Luecken ergeben.
+    """
+    if not zeilen:
+        return
+    ziel = OUT_FILE.with_name("tuning_params.csv")
+    ziel.parent.mkdir(parents=True, exist_ok=True)
+    neu = not ziel.is_file()
+    with open(ziel, "a", newline="", encoding="utf-8-sig") as handle:
+        writer = csv.DictWriter(handle, fieldnames=TUNING_SPALTEN,
+                                delimiter=";", extrasaction="ignore")
+        if neu:
+            writer.writeheader()
+        writer.writerows(zeilen)
+
+
 def vorverarbeitung(X):
     """Gleiche Vorverarbeitung fuer alle Modelle, je Fold neu angepasst.
 
@@ -762,31 +919,45 @@ def ein_fold_multilabel(name, X_tr, X_te, y_tr, y_te, vorbereiter):
     danach der Mittelwert.
     """
     spalten, wahr, proba, sekunden = [], [], [], 0.0
+    gewaehlt = {}
     for ziel in y_tr.columns:
         if y_tr[ziel].nunique() < 2:
             continue  # ohne beide Klassen im Fold ist kein AUC definiert
-        pipe = Pipeline([("vor", vorbereiter), ("modell", modell(name, "binaer"))])
+        # Jede Zielspalte ist fuer sich ein binaeres Problem, bewertet mit
+        # einem gewoehnlichen AUC. Der Code auc_multilabel gilt erst fuer die
+        # Matrix aus allen Spalten und taugt hier nicht zum Suchen.
+        pipe = Pipeline([("vor", vorbereiter),
+                         ("modell", modell(name, "binaer", "auc"))])
         start = time.perf_counter()
         pipe.fit(X_tr, y_tr[ziel])
         sekunden += time.perf_counter() - start
+        beste = getattr(pipe.named_steps["modell"], "best_params_", None)
+        if beste is not None:
+            gewaehlt[ziel] = beste
         proba.append(pipe.predict_proba(X_te)[:, 1])
         wahr.append(y_te[ziel].to_numpy())
         spalten.append(ziel)
-    return np.column_stack(wahr), np.column_stack(proba), sekunden, spalten
+    return np.column_stack(wahr), np.column_stack(proba), sekunden, spalten, gewaehlt
 
 
 def ein_fold(name, aufgabe, code, X_tr, X_te, y_tr, y_te, vorbereiter):
-    """Trainiert, sagt vorher, gibt Metrikwert und Trainingszeit zurueck."""
+    """Trainiert, sagt vorher, gibt Metrikwert, Zeit und Parameterwahl zurueck.
+
+    Bei den ungetunten Modellen ist die Parameterwahl leer. Bei den getunten
+    steckt die Suche in fit(), die Zeit enthaelt also die ganze Suche - genau
+    das soll sie, denn der Aufwand gehoert zum Modell.
+    """
     if aufgabe == "multi_label":
-        wahr, proba, sekunden, _ = ein_fold_multilabel(
+        wahr, proba, sekunden, _, gewaehlt = ein_fold_multilabel(
             name, X_tr, X_te, y_tr, y_te, vorbereiter
         )
-        return mk.bewerte(code, wahr, proba), sekunden
+        return mk.bewerte(code, wahr, proba), sekunden, gewaehlt
 
-    pipe = Pipeline([("vor", vorbereiter), ("modell", modell(name, aufgabe))])
+    pipe = Pipeline([("vor", vorbereiter), ("modell", modell(name, aufgabe, code))])
     start = time.perf_counter()
     pipe.fit(X_tr, y_tr)
     sekunden = time.perf_counter() - start
+    gewaehlt = getattr(pipe.named_steps["modell"], "best_params_", None) or {}
 
     if mk.BRAUCHT[code] == "proba":
         vorhersage = pipe.predict_proba(X_te)
@@ -794,7 +965,7 @@ def ein_fold(name, aufgabe, code, X_tr, X_te, y_tr, y_te, vorbereiter):
     else:
         vorhersage = pipe.predict(X_te)
         klassen = None
-    return mk.bewerte(code, y_te, vorhersage, klassen), sekunden
+    return mk.bewerte(code, y_te, vorhersage, klassen), sekunden, gewaehlt
 
 
 def rechne(slug, name, variante, zeile, metrik_text):
@@ -846,15 +1017,25 @@ def rechne(slug, name, variante, zeile, metrik_text):
         y = pd.Series(LabelEncoder().fit_transform(y), index=X.index)
 
     werte, sekunden_fit = [], 0.0
+    gewaehlte = []
     gpu_spitze_zuruecksetzen(name)
-    for i_tr, i_te in folds_fuer(aufgabe, y):
-        wert, sek = ein_fold(
+    for nummer, (i_tr, i_te) in enumerate(folds_fuer(aufgabe, y), 1):
+        wert, sek, gewaehlt = ein_fold(
             name, aufgabe, code,
             X.iloc[i_tr], X.iloc[i_te], y.iloc[i_tr], y.iloc[i_te],
             vorverarbeitung(X),
         )
         werte.append(wert)
         sekunden_fit += sek
+        if gewaehlt:
+            gewaehlte.append({
+                "slug": slug, "modell": name, "variante": variante,
+                "fold": nummer,
+                "parameter": json.dumps(gewaehlt, sort_keys=True, default=str),
+                "modell_version": modell_version(name),
+                "zeitpunkt": datetime.now().isoformat(timespec="seconds"),
+            })
+    append_tuning(gewaehlte)
 
     spitze = gpu_spitze_lesen(name)
     if spitze:
@@ -929,6 +1110,7 @@ def _version_ruhig(name):
 PAKET_FUER = {
     "rf": "sklearn", "xgb": "xgboost", "tabpfn": "tabpfn",
     "tabfm": "tabfm", "tabdpt": "tabdpt", "tabicl": "tabicl",
+    "rf_tuned": "sklearn", "xgb_tuned": "xgboost",
 }
 
 
@@ -1277,6 +1459,7 @@ def main():
     global TABDPT_ENSEMBLE, TABDPT_KONTEXT, TABDPT_HAEPPCHEN
     global _TABDPT_HAEPPCHEN_JETZT, TABDPT_COMPILE, TABDPT_FLASH
     global TABICL_ENSEMBLE, TABICL_BATCH, _TABICL_BATCH_JETZT
+    global TUNING_VERSUCHE, TUNING_INNEN
 
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -1285,6 +1468,12 @@ def main():
     parser.add_argument("--modelle", nargs="+", default=["rf", "xgb"], choices=MODELLE)
     parser.add_argument("--deckel", type=int, default=SUBSAMPLE,
                         help="Zeilen je Datensatz, 0 = alle; bestimmt den Namen der Variante")
+    parser.add_argument("--tuning-versuche", type=int, default=TUNING_VERSUCHE,
+                        help="Ziehungen der Suche je Fold bei rf_tuned und xgb_tuned;"
+                             " aendert das Ergebnis, steht in modell_version")
+    parser.add_argument("--tuning-innen", type=int, default=TUNING_INNEN,
+                        help="innere Folds der Suche; aendert das Ergebnis,"
+                             " steht in modell_version")
     parser.add_argument("--neu", action="store_true", help="fertige Kombinationen neu rechnen")
     parser.add_argument("--ausgabe", help="Pfad der Ergebnis-CSV (z. B. ein Ordner auf Drive)")
     parser.add_argument("--daten", help="Ordner mit den Datensaetzen")
@@ -1339,6 +1528,8 @@ def main():
     TABICL_ENSEMBLE = args.tabicl_ensemble
     TABICL_BATCH = args.tabicl_batch
     _TABICL_BATCH_JETZT = TABICL_BATCH
+    TUNING_VERSUCHE = args.tuning_versuche
+    TUNING_INNEN = args.tuning_innen
     if args.daten:
         DATA_DIR = Path(args.daten)
     if args.ausgabe:
