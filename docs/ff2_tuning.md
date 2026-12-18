@@ -121,18 +121,26 @@ Als finale Konfiguration je Datensatz und Modell wird einmal auf allen
 ist es, was man nach dieser Untersuchung einsetzen würde.
 
 Ursprünglich sollte hier die Konfiguration stehen, die in den meisten der
-fünf Folds gewonnen hat. Das geht nicht, wie die erste Messung auf s5e6
-zeigt: Aus denselben 50 Kandidaten wählten die fünf Folds **fünf
-verschiedene** Sieger, bei beiden Modellen und in jedem einzelnen
-Parameter. Eine Mehrheit gibt es also nicht.
+fünf Folds gewonnen hat. Darauf kann man sich nicht verlassen, denn wie
+einig sich die Folds sind, hängt am Datensatz. Die beiden gemessenen Fälle
+sind die beiden Extreme:
 
-Das ist zugleich ein Ergebnis und gehört in die Diskussion. Wenn fünf
-Aufteilungen derselben 10.000 Zeilen zu fünf völlig verschiedenen
-Konfigurationen führen, ist die Oberfläche flach: Viele Einstellungen sind
-ungefähr gleich gut, und welche gewinnt, entscheidet die Aufteilung. Der
-gemessene Gewinn durch Tuning ist dann belastbarer als die gewählten
-Parameter — man sollte die Parametertabelle im Anhang nicht als
-„so muss man es einstellen" lesen.
+| Datensatz | Einigkeit der fünf Folds |
+| --- | --- |
+| s4e8 (Mushrooms, MCC 0,97) | alle fünf wählten **dieselbe** Konfiguration, bei beiden Modellen, in jedem Parameter |
+| s5e6 (Fertilizers, MAP@3 0,28) | alle fünf wählten **verschiedene** Konfigurationen, bei beiden Modellen, in jedem Parameter |
+
+Das ist selbst ein Ergebnis und gehört in die Diskussion. Wo ein Datensatz
+klar trennbar ist, findet jede Aufteilung denselben Sieger. Wo kaum Signal
+da ist, ist die Oberfläche flach: Viele Einstellungen sind ungefähr gleich
+gut, und welche gewinnt, entscheidet die Aufteilung. Im zweiten Fall ist
+der gemessene Gewinn durch Tuning belastbarer als die gewählten Parameter
+— die Parametertabelle im Anhang ist dort nicht als „so muss man es
+einstellen" zu lesen.
+
+Weil der Startwert der Suche über alle Folds und Datensätze gleich ist,
+sind auch die 50 Kandidaten überall dieselben. Taucht in zwei Tabellen
+dieselbe Zeile auf, ist das kein Zufall, sondern derselbe Kandidat.
 
 Ein darauf trainiertes Modell liefert jedoch **keine** Zahl für den
 Ergebnisteil. Für ein Modell, das auf allen 10.000 Zeilen trainiert wurde,
